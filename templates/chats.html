@@ -1,0 +1,4633 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LinkUp • Chats</title>
+  <meta name="theme-color" content="#111b21" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="LinkUp" />
+  <link rel="manifest" href="{{ url_for('manifest_webmanifest') }}" />
+  <link rel="icon" href="{{ url_for('static', filename='linkup_logo.svg') }}" type="image/svg+xml" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='chats.css') }}" />
+</head>
+<body class="bg-animated">
+  <div class="app">
+    <div class="shell" id="shell"
+         data-me-username="{{ me.username|e }}"
+          data-me-id="{{ me.id }}"
+          data-active-username="{{ active_user.username|e if active_user else '' }}"
+          data-active-group-id="{{ active_group.id if active_group else '' }}"
+          data-active-kind="{{ active_kind or '' }}"
+          data-show-onboarding="{{ '1' if show_onboarding else '0' }}"
+          data-me-avatar-url="{{ me_avatar_url|e }}"
+          data-active-avatar-url="{{ active_avatar_url|e }}">
+
+      <aside class="sidebar" aria-label="Chats sidebar">
+        <div class="sb-top">
+          <button class="me-btn" id="meBtn" type="button" aria-label="Me">
+            <div class="avatar" id="meAvatar" aria-hidden="true"></div>
+            <div style="min-width: 0; text-align:left;">
+              <strong id="meTitle">{{ me.display_name or me.username }}</strong>
+              <span id="meSub">{% if me.about %}{{ me.about }}{% else %}@{{ me.username }}{% endif %}</span>
+            </div>
+          </button>
+          <div class="sb-actions">
+            <button class="pill primary" id="newChatBtn" type="button">New chat</button>
+            <!-- moved: Create group + Menu now live above NOVA (left tools) -->
+
+            <!-- Keep these for existing handlers; actions are surfaced through Menu/Me. -->
+            <button class="pill hidden" id="requestsBtn" type="button" tabindex="-1" aria-hidden="true">Requests</button>
+            <button class="pill hidden" id="settingsBtn" type="button" tabindex="-1" aria-hidden="true">Settings</button>
+            <button class="pill mobile-only close-x" id="closeSidebarBtn" type="button" aria-label="Close sidebar">✕</button>
+          </div>
+        </div>
+
+        <div class="sb-search">
+          <input class="search" id="search" placeholder="Search contacts…" />
+        </div>
+
+        <div class="chats" id="chatList" aria-label="User list">
+          <a class="chat {% if is_self_chat %}active{% endif %}"
+             data-username="{{ me.username|e }}"
+             href="{{ url_for('chats') }}?to={{ me.username|urlencode }}">
+            <div class="avatar" aria-hidden="true" style="width: 38px; height: 38px;"
+                 data-avatar-url="{% if me.avatar_filename %}{{ url_for('static', filename='avatars/' ~ me.avatar_filename) }}{% endif %}"></div>
+            <div class="meta">
+              <strong>
+                <span style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Saved Messages</span>
+                <span class="badge">You</span>
+              </strong>
+              <p>Private notes • Only you</p>
+            </div>
+          </a>
+
+          {% if users|length == 0 %}
+            <div class="hint">No contacts yet. Click “New chat” to add someone by username.</div>
+          {% endif %}
+
+          {% for u in users %}
+            <a class="chat {% if active_user and u.id == active_user.id %}active{% endif %}"
+               data-username="{{ u.username|e }}"
+               href="{{ url_for('chats') }}?to={{ u.username|urlencode }}">
+              <div class="avatar {% if u.username|lower == 'nova' %}nova-ai{% endif %}" aria-hidden="true" style="width: 38px; height: 38px;"
+                    {% if u.username|lower == 'nova' %}data-is-nova="1"{% else %}data-avatar-url="{% if u.avatar_filename %}{{ url_for('static', filename='avatars/' ~ u.avatar_filename) }}{% endif %}"{% endif %}></div>
+              <div class="meta">
+                <strong>
+                  <span style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">{{ u.username }}</span>
+                  {% if u.username|lower == 'nova' %}
+                    <span class="badge">AI</span>
+                  {% else %}
+                    <span class="badge">Contact</span>
+                  {% endif %}
+                </strong>
+                {% if u.username|lower == 'nova' %}
+                  <p>Ask anything • Built-in assistant</p>
+                {% else %}
+                  <p>Tap to open chat</p>
+                {% endif %}
+              </div>
+            </a>
+          {% endfor %}
+
+          {% if groups and groups|length > 0 %}
+            <div class="hint" style="padding-top: 10px;">Groups</div>
+            {% for g in groups %}
+              <a class="chat group-chat {% if active_group and g.id == active_group.id %}active{% endif %}"
+                 data-search="{{ g.name|e }}"
+                 data-group-id="{{ g.id }}"
+                 href="{{ url_for('chats') }}?g={{ g.id }}">
+                <div class="avatar" aria-hidden="true" style="width: 38px; height: 38px; display:flex; align-items:center; justify-content:center; font-weight:800; background: rgba(255,255,255,0.08);">
+                  {{ (g.name[:1] if g.name else 'G')|e }}
+                </div>
+                <div class="meta">
+                  <strong>
+                    <span style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">{{ g.name }}</span>
+                    <span class="badge">Group</span>
+                  </strong>
+                  <p>Tap to open group chat</p>
+                </div>
+              </a>
+            {% endfor %}
+          {% endif %}
+        </div>
+      </aside>
+
+      <main class="main" aria-label="Conversation">
+        <div class="topbar">
+          <div class="peer">
+            <button class="iconbtn" id="openSidebarBtn" type="button" aria-label="Open chats">☰</button>
+            <div class="avatar" id="peerAvatar" aria-hidden="true" style="width: 38px; height: 38px;"></div>
+            <div style="min-width: 0;">
+              <strong id="peerName">
+                {% if is_group_chat and active_group %}{{ active_group.name }}{% elif is_self_chat %}Saved Messages{% elif active_user %}{{ active_user.username }}{% else %}No chat selected{% endif %}
+              </strong>
+              <span>
+                {% if is_group_chat and active_group %}
+                  Group chat
+                {% elif is_self_chat %}
+                  Only you can see this
+                {% elif active_user and active_user.username|lower == 'nova' %}
+                  AI assistant
+                {% elif active_user %}
+                  Online
+                {% else %}
+                  Select a user from the left
+                {% endif %}
+              </span>
+            </div>
+          </div>
+          <div style="display:flex; gap: 10px; align-items:center; flex-wrap:wrap; justify-content:flex-end;">
+            <span class="badge" id="statusBadge">
+              {% if is_group_chat %}
+                Group
+              {% elif is_self_chat %}
+                Notes
+              {% elif active_user and active_user.username|lower == 'nova' %}
+                AI
+              {% elif active_user %}
+                Chatting
+              {% else %}
+                Idle
+              {% endif %}
+            </span>
+            <button class="kebab" id="chatKebab" type="button" aria-label="Chat options" {% if not has_active_chat %}disabled{% endif %}>⋮</button>
+          </div>
+        </div>
+
+        <div class="messages" id="messages" aria-label="Messages">
+          {% if not has_active_chat %}
+            <div class="empty">
+              <div class="empty-card">
+                <div class="empty-icon" aria-hidden="true"></div>
+                <h2>Choose a chat</h2>
+                <p>Open your contacts to start messaging, or add someone by username.</p>
+                <div class="empty-actions">
+                  <button class="btn primary" type="button" id="emptyOpenChats">Open chats</button>
+                  <button class="btn" type="button" id="emptyNewChat">New chat</button>
+                </div>
+              </div>
+            </div>
+          {% endif %}
+        </div>
+
+        <form class="composer" id="composer" autocomplete="off">
+          <button class="cbtn" id="emojiBtn" type="button" aria-label="Emoji" {% if not has_active_chat %}disabled{% endif %}>😊</button>
+          <button class="cbtn" id="attachBtn" type="button" aria-label="Attach file" {% if not has_active_chat or active_kind == 'group' %}disabled{% endif %}>📎</button>
+          <input class="hidden" id="attachInput" type="file" accept="image/*,.pdf,.txt,.zip" />
+
+          <div class="composer-pop" id="composerPop" aria-label="Composer tools">
+            <div class="emoji-panel hidden" id="emojiPanel" aria-label="Emoji picker"></div>
+            <div class="reply-chip hidden" id="replyChip" aria-label="Replying to">
+              <div class="left">
+                <strong id="replyTitle">Reply</strong>
+                <span id="replySnippet">…</span>
+              </div>
+              <button class="x" id="replyClear" type="button" aria-label="Cancel reply">✕</button>
+            </div>
+            <div class="attach-chip hidden" id="attachChip" aria-label="Selected attachment">
+              <span class="name" id="attachName">file</span>
+              <button class="x" id="attachClear" type="button" aria-label="Remove attachment">✕</button>
+            </div>
+          </div>
+
+          <input class="input" id="messageInput" placeholder="Type a message" {% if not has_active_chat %}disabled{% endif %} />
+          <button class="send" type="submit" {% if not has_active_chat %}disabled style="opacity:0.6; cursor:not-allowed;"{% endif %}>Send</button>
+        </form>
+      </main>
+    </div>
+  </div>
+
+  <div class="scrim" id="sidebarScrim" aria-hidden="true"></div>
+
+  <!-- Popup modal (replaces alert/prompt) -->
+  <div class="overlay" id="overlay" aria-hidden="true">
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlgTitle">
+      <div class="dlg-hd">
+        <button class="dlg-back hidden" id="dlgBack" type="button" aria-label="Back">←</button>
+        <strong id="dlgTitle">Popup</strong>
+        <button class="x" id="dlgClose" type="button" aria-label="Close">✕</button>
+      </div>
+      <div class="dlg-bd" id="dlgBody"></div>
+    </div>
+  </div>
+
+  <div class="toasts" id="toasts" aria-live="polite" aria-atomic="true"></div>
+
+  <!-- Anchored popover menu (for message/chat options) -->
+  <div class="pop-scrim" id="popScrim" aria-hidden="true"></div>
+  <div class="pop-menu" id="popMenu" role="menu" aria-hidden="true"></div>
+
+  <script type="application/json" id="connectedContactsData">{{ users|map(attribute='username')|list|tojson }}</script>
+  <script defer src="{{ url_for('static', filename='pwa-register.js') }}"></script>
+
+  <!-- Left quick actions (floats above NOVA) -->
+  <div class="left-tools" aria-label="Quick actions">
+    <button class="fabtool" id="leftSettingsBtn" data-kind="settings" type="button" aria-label="Settings">
+      <span class="ico" aria-hidden="true">⚙</span>
+      <span class="lbl">Settings</span>
+    </button>
+    <button class="fabtool" id="createGroupBtn" data-kind="group" type="button" aria-label="Create group">
+      <span class="ico" aria-hidden="true">＋</span>
+      <span class="lbl">Group</span>
+    </button>
+    <button class="fabtool" id="menuBtn" data-kind="menu" type="button" aria-label="Menu" data-count="0">
+      <span class="ico" aria-hidden="true">≡</span>
+      <span class="lbl">Menu</span>
+    </button>
+  </div>
+
+  <!-- NOVA floating chat widget (preserves state when closed) -->
+  <button class="nova-fab" id="novaFab" type="button" aria-label="Chat with NOVA">
+    <span class="nova-logo" aria-hidden="true">
+      <span class="nova-ai" aria-hidden="true"></span>
+    </span>
+    <span class="nova-tip" aria-hidden="true">Chat with NOVA</span>
+  </button>
+
+  <section class="nova-panel" id="novaPanel" aria-label="NOVA chat" aria-hidden="true">
+    <header class="nova-hd">
+      <div class="left">
+        <span class="nova-badge" aria-hidden="true">
+          <span class="nova-ai" aria-hidden="true"></span>
+        </span>
+        <div class="meta">
+          <strong>NOVA</strong>
+          <span>Assistant</span>
+        </div>
+      </div>
+      <button class="nova-close" id="novaClose" type="button" aria-label="Close NOVA">✕</button>
+    </header>
+    <div class="nova-body" id="novaBody">
+      <div class="nova-hero" id="novaHero">
+        <div class="nova-hero-img" aria-hidden="true"><span class="nova-ai" aria-hidden="true"></span></div>
+        <div class="nova-hero-txt">
+          <div class="nova-hero-row">
+            <span class="nova-hero-badge" aria-hidden="true">NOVA</span>
+            <span class="nova-hero-hint" aria-hidden="true">Type /tour anytime</span>
+          </div>
+          <div class="nova-hero-title">Hi, I’m NOVA</div>
+          <div class="nova-hero-sub">Your LinkUp assistant — ask “how do I…” anytime.</div>
+        </div>
+      </div>
+      <div class="nova-messages" id="novaMessages"></div>
+    </div>
+    <form class="nova-composer" id="novaComposer" autocomplete="off">
+      <input class="nova-input" id="novaInput" placeholder="Message NOVA…" />
+      <button class="nova-send" type="submit">Send</button>
+    </form>
+  </section>
+
+  <script>
+    // ------------------ Theme (Light/Dark) ------------------
+    const THEME_KEY = 'linkup_theme';
+    function getPreferredTheme() {
+      const saved = (localStorage.getItem(THEME_KEY) || '').trim();
+      if (saved === 'light' || saved === 'dark') return saved;
+      try {
+        return window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+      } catch {
+        return 'dark';
+      }
+    }
+
+    function applyTheme(theme) {
+      const t = theme === 'light' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', t);
+      try { localStorage.setItem(THEME_KEY, t); } catch { /* ignore */ }
+    }
+
+    function toggleTheme() {
+      const cur = (document.documentElement.getAttribute('data-theme') || getPreferredTheme());
+      applyTheme(cur === 'light' ? 'dark' : 'light');
+    }
+
+    applyTheme(getPreferredTheme());
+
+    const shell = document.getElementById('shell');
+    const meUsername = (shell.dataset.meUsername || '').trim();
+    const meId = (shell.dataset.meId || '').trim();
+    const activeUsernameRaw = (shell.dataset.activeUsername || '').trim();
+    const activeUsername = activeUsernameRaw ? activeUsernameRaw : null;
+
+    const activeGroupIdRaw = (shell.dataset.activeGroupId || '').trim();
+    const activeGroupId = activeGroupIdRaw ? activeGroupIdRaw : null;
+    const activeKindRaw = (shell.dataset.activeKind || '').trim();
+    const activeKind = (activeKindRaw === 'group' || activeKindRaw === 'user')
+      ? activeKindRaw
+      : (activeGroupId ? 'group' : (activeUsername ? 'user' : ''));
+
+    const messagesEl = document.getElementById('messages');
+    const composer = document.getElementById('composer');
+    const messageInput = document.getElementById('messageInput');
+    const search = document.getElementById('search');
+    const chatList = document.getElementById('chatList');
+    const meTitleEl = document.getElementById('meTitle');
+    const meSubEl = document.getElementById('meSub');
+    const meAvatarEl = document.getElementById('meAvatar');
+    const peerAvatarEl = document.getElementById('peerAvatar');
+    const chatKebab = document.getElementById('chatKebab');
+    const sidebar = document.querySelector('.sidebar');
+    const openSidebarBtn = document.getElementById('openSidebarBtn');
+    const closeSidebarBtn = document.getElementById('closeSidebarBtn');
+    const sidebarScrim = document.getElementById('sidebarScrim');
+    const meBtn = document.getElementById('meBtn');
+    const newChatBtn = document.getElementById('newChatBtn');
+    const createGroupBtn = document.getElementById('createGroupBtn');
+    const requestsBtn = document.getElementById('requestsBtn');
+    const settingsBtn = document.getElementById('settingsBtn');
+    const menuBtn = document.getElementById('menuBtn');
+    const leftSettingsBtn = document.getElementById('leftSettingsBtn');
+
+    const showOnboarding = (shell.dataset.showOnboarding || '').trim() === '1';
+    if (showOnboarding) {
+      // Delay slightly so layout settles and anchors exist.
+      setTimeout(() => startOnboardingTour(), 420);
+    }
+
+    // Connected contacts for Create Group (server-rendered)
+    const connectedContacts = (function () {
+      try {
+        const el = document.getElementById('connectedContactsData');
+        if (!el) return [];
+        const raw = JSON.parse(el.textContent || '[]');
+        return Array.isArray(raw) ? raw : [];
+      } catch {
+        return [];
+      }
+    })();
+
+    const emojiBtn = document.getElementById('emojiBtn');
+    const emojiPanel = document.getElementById('emojiPanel');
+    const attachBtn = document.getElementById('attachBtn');
+    const attachInput = document.getElementById('attachInput');
+    const attachChip = document.getElementById('attachChip');
+    const attachName = document.getElementById('attachName');
+    const attachClear = document.getElementById('attachClear');
+
+    const replyChip = document.getElementById('replyChip');
+    const replyTitle = document.getElementById('replyTitle');
+    const replySnippet = document.getElementById('replySnippet');
+    const replyClear = document.getElementById('replyClear');
+
+    const emptyOpenChats = document.getElementById('emptyOpenChats');
+    const emptyNewChat = document.getElementById('emptyNewChat');
+
+    const overlay = document.getElementById('overlay');
+    const dlgTitle = document.getElementById('dlgTitle');
+    const dlgBody = document.getElementById('dlgBody');
+    const dlgClose = document.getElementById('dlgClose');
+    const toasts = document.getElementById('toasts');
+
+    const popScrim = document.getElementById('popScrim');
+    const popMenu = document.getElementById('popMenu');
+
+    // ------------------ NOVA Floating Widget ------------------
+    const novaFab = document.getElementById('novaFab');
+    const novaPanel = document.getElementById('novaPanel');
+    const novaClose = document.getElementById('novaClose');
+    const novaMessages = document.getElementById('novaMessages');
+    const novaHero = document.getElementById('novaHero');
+    const novaComposer = document.getElementById('novaComposer');
+    const novaInput = document.getElementById('novaInput');
+
+    let novaOpen = false;
+    let novaLastHash = '';
+    let novaFirstLoad = true;
+    let novaPoll = null;
+
+    function setNovaOpen(open) {
+      novaOpen = !!open;
+      if (!novaPanel) return;
+      if (novaOpen && isMobile()) {
+        closeSidebar();
+      }
+      novaPanel.classList.toggle('open', novaOpen);
+      novaPanel.setAttribute('aria-hidden', novaOpen ? 'false' : 'true');
+      if (novaOpen) {
+        try { novaInput?.focus(); } catch {}
+        refreshNovaMessages();
+        if (!novaPoll) novaPoll = setInterval(refreshNovaMessages, 1400);
+      } else {
+        if (novaPoll) {
+          clearInterval(novaPoll);
+          novaPoll = null;
+        }
+      }
+    }
+
+    function renderNovaMessages(list) {
+      if (!novaMessages) return;
+      const data = Array.isArray(list) ? list : [];
+      const rows = [];
+      for (const m of data) {
+        if (!m) continue;
+        const isMine = (m.sender_username || '') === meUsername;
+        const side = isMine ? 'out' : 'in';
+        const name = isMine ? 'You' : 'NOVA';
+        const content = (m.deleted_for_all ? '[Deleted]' : (m.content || '')).trim();
+        const safe = escapeHtml(content || '');
+        rows.push(`
+          <div class="nova-msg ${side}">
+            <div class="nova-bubble">
+              <div class="nova-line"><strong>${escapeHtml(name)}</strong></div>
+              <div class="nova-text">${safe || '<span class="nova-muted">(empty)</span>'}</div>
+            </div>
+          </div>
+        `);
+      }
+      if (novaHero) novaHero.classList.toggle('hidden', rows.length > 0);
+      novaMessages.innerHTML = rows.length ? rows.join('') : '<div class="nova-hint">Say hi to NOVA.</div>';
+      // Scroll to bottom
+      try {
+        const body = document.getElementById('novaBody');
+        if (body) body.scrollTop = body.scrollHeight;
+      } catch {}
+    }
+
+    const TRANSPORT_PREFIX = 'linkup-transport-v1|';
+    const TRANSPORT_NEGATIVE_MARKER = '~';
+    const TRANSPORT_SYMBOL_ALPHABET = ['!', '@', '#', '$', '%', '^', '&', '*', '(', ')', '-', '_', '=', '+', '[', ']', '{', '}', '<', '>', '?'];
+    const TRANSPORT_SYMBOL_TO_VALUE = new Map(TRANSPORT_SYMBOL_ALPHABET.map((symbol, index) => [symbol, index]));
+    const TRANSPORT_SYMBOL_BASE = TRANSPORT_SYMBOL_ALPHABET.length;
+    const TRANSPORT_MASK_MODULUS = 2147483647;
+
+    function transportMaskValue(maskSeed, lineIndex, tokenIndex) {
+      let value = maskSeed % TRANSPORT_MASK_MODULUS;
+      value = (value * 1103515245 + 12345 + ((lineIndex + 1) * 4099)) % TRANSPORT_MASK_MODULUS;
+      value = (value + ((tokenIndex + 1) * 131071)) % TRANSPORT_MASK_MODULUS;
+      return value || 1;
+    }
+
+    function transportStrategySalt(maskSeed, lineIndex, tokenIndex) {
+      let salt = (maskSeed * 214013 + ((lineIndex + 1) * 2531011)) % TRANSPORT_MASK_MODULUS;
+      salt = (salt + ((tokenIndex + 1) * 32719)) % TRANSPORT_MASK_MODULUS;
+      return salt || 1;
+    }
+
+    function chooseTransportStrategy(tokenLines, maskSeed) {
+      let fingerprint = maskSeed % TRANSPORT_MASK_MODULUS;
+      tokenLines.forEach((line, lineIndex) => {
+        line.forEach((token, tokenIndex) => {
+          fingerprint ^= ((lineIndex + 1) * 257) + ((tokenIndex + 1) * 65537);
+          fingerprint = (fingerprint + (token * 17) + line.length) % TRANSPORT_MASK_MODULUS;
+        });
+      });
+      const names = ['xor', 'shift', 'twist'];
+      return names[fingerprint % names.length];
+    }
+
+    const transportTransforms = {
+      xor: {
+        apply(token, maskValue, salt) { return token ^ maskValue ^ salt; },
+        reverse(token, maskValue, salt) { return token ^ maskValue ^ salt; }
+      },
+      shift: {
+        apply(token, maskValue, salt) { return token + maskValue + salt; },
+        reverse(token, maskValue, salt) { return token - maskValue - salt; }
+      },
+      twist: {
+        apply(token, maskValue, salt) { return (token ^ maskValue) + salt; },
+        reverse(token, maskValue, salt) { return (token - salt) ^ maskValue; }
+      }
+    };
+
+    function transportEncodeInteger(value) {
+      if (value === 0) return TRANSPORT_SYMBOL_ALPHABET[0];
+      let number = Math.abs(value);
+      const digits = [];
+      while (number > 0) {
+        const remainder = number % TRANSPORT_SYMBOL_BASE;
+        digits.push(TRANSPORT_SYMBOL_ALPHABET[remainder]);
+        number = Math.floor(number / TRANSPORT_SYMBOL_BASE);
+      }
+      const encoded = digits.reverse().join('');
+      return value < 0 ? `${TRANSPORT_NEGATIVE_MARKER}${encoded}` : encoded;
+    }
+
+    function transportDecodeInteger(value) {
+      const negative = value.startsWith(TRANSPORT_NEGATIVE_MARKER);
+      const digits = negative ? value.slice(1) : value;
+      if (!digits) throw new Error('invalid transport symbol string');
+      let decoded = 0;
+      for (const char of digits) {
+        if (!TRANSPORT_SYMBOL_TO_VALUE.has(char)) throw new Error('unknown transport symbol');
+        decoded = (decoded * TRANSPORT_SYMBOL_BASE) + TRANSPORT_SYMBOL_TO_VALUE.get(char);
+      }
+      return negative ? -decoded : decoded;
+    }
+
+    function transportEncodeText(text) {
+      const tokenLine = Array.from(String(text || ''), (char) => char.codePointAt(0));
+      const randomSeed = window.crypto && window.crypto.getRandomValues
+        ? (window.crypto.getRandomValues(new Uint32Array(1))[0] % (TRANSPORT_MASK_MODULUS - 1)) + 1
+        : Math.floor(Math.random() * (TRANSPORT_MASK_MODULUS - 1)) + 1;
+      const strategy = chooseTransportStrategy([tokenLine], randomSeed);
+      const transform = transportTransforms[strategy];
+      const maskedData = [tokenLine.map((token, tokenIndex) => {
+        const maskValue = transportMaskValue(randomSeed, 0, tokenIndex);
+        const salt = transportStrategySalt(randomSeed, 0, tokenIndex);
+        return transform.apply(token, maskValue, salt);
+      })];
+      const payload = {
+        version: 1,
+        strategy,
+        mask_seed: randomSeed,
+        symbol_strategy: `placevalue-base${TRANSPORT_SYMBOL_BASE}`,
+        symbolised_data: maskedData.map((line) => line.map((token) => transportEncodeInteger(token)))
+      };
+      return `${TRANSPORT_PREFIX}${JSON.stringify(payload)}`;
+    }
+
+    function transportDecodeText(payload) {
+      const text = String(payload || '');
+      if (!text.startsWith(TRANSPORT_PREFIX)) return text;
+      const parsed = JSON.parse(text.slice(TRANSPORT_PREFIX.length));
+      const strategy = parsed && parsed.strategy;
+      const transform = transportTransforms[strategy];
+      if (!transform) throw new Error('unknown transport strategy');
+      const symbolisedData = Array.isArray(parsed.symbolised_data) ? parsed.symbolised_data : [];
+      const maskedData = symbolisedData.map((line) => Array.isArray(line) ? line.map((token) => transportDecodeInteger(String(token || ''))) : []);
+      const tokenLine = (maskedData[0] || []).map((token, tokenIndex) => {
+        const maskValue = transportMaskValue(parsed.mask_seed, 0, tokenIndex);
+        const salt = transportStrategySalt(parsed.mask_seed, 0, tokenIndex);
+        return transform.reverse(token, maskValue, salt);
+      });
+      return String.fromCodePoint(...tokenLine);
+    }
+
+    function looksLikeStoredCiphertext(text) {
+      const value = String(text || '');
+      return (
+        value.startsWith('v1:') ||
+        value.startsWith('v2:') ||
+        value.startsWith('v3:') ||
+        value === '[Unable to decrypt message]'
+      );
+    }
+
+    function chooseReadableMessageText(existingText, transportPayload) {
+      const current = String(existingText ?? '');
+      const transport = String(transportPayload || '');
+      if (!transport) return current;
+
+      let decoded = current;
+      try {
+        decoded = transportDecodeText(transport);
+      } catch (_) {
+        return current;
+      }
+
+      if (!current) return decoded;
+      if (current === transport) return decoded;
+      if (current.startsWith(TRANSPORT_PREFIX)) return decoded;
+      if (looksLikeStoredCiphertext(current)) return decoded;
+      return current;
+    }
+
+    function normalizeTransportMessage(message) {
+      if (!message || typeof message !== 'object') return message;
+      const normalized = { ...message };
+      if (typeof normalized.content_transport === 'string' && normalized.content_transport) {
+        normalized.content = chooseReadableMessageText(normalized.content, normalized.content_transport);
+      }
+      if (normalized.reply && typeof normalized.reply === 'object') {
+        normalized.reply = { ...normalized.reply };
+        if (typeof normalized.reply.text_transport === 'string' && normalized.reply.text_transport) {
+          normalized.reply.text = chooseReadableMessageText(normalized.reply.text, normalized.reply.text_transport);
+        }
+      }
+      return normalized;
+    }
+
+    function normalizeTransportMessages(messages) {
+      return Array.isArray(messages) ? messages.map((message) => normalizeTransportMessage(message)) : [];
+    }
+
+    async function refreshNovaMessages() {
+      if (!novaOpen) return;
+      if (!novaMessages) return;
+      if (novaFirstLoad) {
+        novaFirstLoad = false;
+        novaMessages.innerHTML = '<div class="nova-hint">Loading…</div>';
+      }
+      try {
+        const res = await fetch(`/api/messages/${encodeURIComponent('NOVA')}`);
+        if (!res.ok) {
+          const d = await res.json().catch(() => ({}));
+          const err = d.error || 'NOVA unavailable';
+          novaMessages.innerHTML = `<div class="nova-hint">${escapeHtml(err)}</div>`;
+          return;
+        }
+        const data = normalizeTransportMessages(await res.json());
+        const h = JSON.stringify(data);
+        if (h !== novaLastHash) {
+          novaLastHash = h;
+          renderNovaMessages(data);
+        }
+      } catch {
+        novaMessages.innerHTML = '<div class="nova-hint">Network error</div>';
+      }
+    }
+
+    async function sendNovaMessage(text) {
+      const content = (text || '').trim();
+      if (!content) return;
+      const res = await fetch(`/api/messages/${encodeURIComponent('NOVA')}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content })
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        throw new Error(d.error || 'Failed');
+      }
+    }
+
+    function shouldTriggerNovaTour(text) {
+      const t = String(text || '').trim().toLowerCase();
+      if (!t) return false;
+      if (t === '/tour' || t === 'tour') return true;
+      return (
+        t.includes('give me a tour') ||
+        t.includes('start the tour') ||
+        t.includes('show me the tour') ||
+        t.includes('show me around') ||
+        t.includes('app tour') ||
+        t.includes('onboarding') ||
+        t.includes('walk me through') ||
+        t.includes('walkthrough') ||
+        t.includes('overview') ||
+        t.includes('guide')
+      );
+    }
+
+    novaFab?.addEventListener('click', () => setNovaOpen(true));
+    novaClose?.addEventListener('click', () => setNovaOpen(false));
+    // Click outside to close (but keep DOM/messages preserved)
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape' && novaOpen) setNovaOpen(false);
+    });
+
+    novaComposer?.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const submitted = (novaInput?.value || '').trim();
+      if (!submitted) return;
+
+      const triggerTour = shouldTriggerNovaTour(submitted);
+      if (triggerTour) {
+        toast('NOVA', 'Starting the tour…');
+        try { startOnboardingTour(); } catch {}
+      }
+
+      try {
+        novaInput.value = '';
+        await sendNovaMessage(submitted);
+        await refreshNovaMessages();
+      } catch (e) {
+        toast('NOVA failed', e.message || 'Try again');
+      }
+    });
+
+    // ------------------ Per-chat Wallpaper ------------------
+    const WALLPAPER_KEY_PREFIX = 'linkup_wallpaper_v1:';
+
+    function cssUrl(u) {
+      const s = String(u || '');
+      // Escape for CSS string context.
+      const safe = s.replace(/\\/g, '\\\\').replace(/\"/g, '\\"').replace(/"/g, '\\"');
+      return `url("${safe}")`;
+    }
+
+    function wallpaperPeerKey() {
+      // Keep backward compatibility for 1:1 chats by using the raw username.
+      // For groups, use a prefix that can't be a username (':' is not allowed in usernames).
+      if (activeKind === 'group') {
+        if (!activeGroupId) return null;
+        return `group:${String(activeGroupId)}`;
+      }
+      if (!activeUsername) return null;
+      return String(activeUsername);
+    }
+
+    function chatWallpaperKey(peerUsername) {
+      const me = (meUsername || '').trim() || 'me';
+      const peer = (peerUsername || '').trim() || 'peer';
+      return `${WALLPAPER_KEY_PREFIX}${me}::${peer}`;
+    }
+
+    function getSavedWallpaper(peerUsername) {
+      try {
+        const raw = localStorage.getItem(chatWallpaperKey(peerUsername));
+        if (!raw) return { id: 'default', img: '' };
+        const obj = JSON.parse(raw);
+        if (!obj || typeof obj !== 'object') return { id: 'default', img: '' };
+        const id = String(obj.id || 'default');
+        const img = obj.img ? String(obj.img) : '';
+        return { id, img };
+      } catch {
+        return { id: 'default', img: '' };
+      }
+    }
+
+    function saveWallpaper(peerUsername, id, img = '') {
+      try {
+        localStorage.setItem(chatWallpaperKey(peerUsername), JSON.stringify({ id, img: img || '' }));
+      } catch {
+        // ignore (quota / private mode)
+      }
+    }
+
+    function clearWallpaper(peerUsername) {
+      try {
+        localStorage.removeItem(chatWallpaperKey(peerUsername));
+      } catch {
+        // ignore
+      }
+    }
+
+    function applyWallpaper(id, img) {
+      if (!messagesEl) return;
+      const wid = String(id || 'default');
+
+      if (wid === 'default') {
+        delete messagesEl.dataset.wallpaper;
+        messagesEl.style.removeProperty('--messages-wallpaper');
+        return;
+      }
+
+      if (wid === 'custom') {
+        messagesEl.dataset.wallpaper = 'custom';
+        if (img) {
+          const overlay = 'linear-gradient(180deg, rgba(0,0,0,0.35), rgba(0,0,0,0.35))';
+          messagesEl.style.setProperty('--messages-wallpaper', `${overlay}, ${cssUrl(img)}`);
+        } else {
+          messagesEl.style.removeProperty('--messages-wallpaper');
+        }
+        return;
+      }
+
+      messagesEl.dataset.wallpaper = wid;
+      messagesEl.style.removeProperty('--messages-wallpaper');
+    }
+
+    function applyWallpaperForActiveChat() {
+      const peer = wallpaperPeerKey();
+      if (!peer) {
+        applyWallpaper('default', '');
+        return;
+      }
+      const s = getSavedWallpaper(peer);
+      applyWallpaper(s.id, s.img);
+    }
+
+    function isMobile() {
+      return window.matchMedia && window.matchMedia('(max-width: 960px)').matches;
+    }
+
+    function openSidebar() {
+      if (!sidebar) return;
+      if (isMobile() && novaOpen) {
+        setNovaOpen(false);
+      }
+      sidebar.classList.add('open');
+      sidebarScrim?.classList.add('show');
+      sidebarScrim?.setAttribute('aria-hidden', 'false');
+    }
+
+    function closeSidebar() {
+      if (!sidebar) return;
+      sidebar.classList.remove('open');
+      sidebarScrim?.classList.remove('show');
+      sidebarScrim?.setAttribute('aria-hidden', 'true');
+    }
+
+    openSidebarBtn?.addEventListener('click', openSidebar);
+    closeSidebarBtn?.addEventListener('click', closeSidebar);
+    sidebarScrim?.addEventListener('click', closeSidebar);
+
+    emptyOpenChats?.addEventListener('click', openSidebar);
+    emptyNewChat?.addEventListener('click', () => newChatBtn?.click());
+
+    meBtn?.addEventListener('click', () => settingsBtn?.click());
+    leftSettingsBtn?.addEventListener('click', () => settingsBtn?.click());
+
+    function setAvatarBg(el, url) {
+      if (!el) return;
+      if (!url) {
+        el.style.backgroundImage = '';
+        return;
+      }
+      el.style.backgroundImage = `url('${url}')`;
+    }
+
+    // Apply dataset-provided avatars (ensures JS knows them even if template didn't inline styles)
+    const meAvatarUrl = (shell.dataset.meAvatarUrl || '').trim();
+    const activeAvatarUrl = (shell.dataset.activeAvatarUrl || '').trim();
+    if (meAvatarUrl) setAvatarBg(meAvatarEl, meAvatarUrl);
+    const activeIsNova = (activeUsernameRaw || '').trim().toLowerCase() === 'nova';
+    if (activeIsNova) {
+      try {
+        peerAvatarEl?.setAttribute('data-is-nova', '1');
+        peerAvatarEl?.classList?.add('nova-ai');
+        if (peerAvatarEl) peerAvatarEl.style.backgroundImage = '';
+      } catch {}
+    } else {
+      if (activeAvatarUrl) setAvatarBg(peerAvatarEl, activeAvatarUrl);
+    }
+
+    document.querySelectorAll('[data-avatar-url]').forEach((el) => {
+      if ((el.getAttribute('data-is-nova') || '') === '1') return;
+      const u = (el.dataset.avatarUrl || '').trim();
+      if (u) setAvatarBg(el, u);
+    });
+
+    chatList?.addEventListener('click', (e) => {
+      const a = e.target?.closest?.('.chat');
+      if (a && isMobile()) closeSidebar();
+    });
+
+    function toast(title, detail = '') {
+      const el = document.createElement('div');
+      el.className = 'toast';
+      el.innerHTML = `<div>${escapeHtml(title)}</div>` + (detail ? `<small>${escapeHtml(detail)}</small>` : '');
+      toasts.appendChild(el);
+      setTimeout(() => {
+        el.remove();
+      }, 2800);
+    }
+
+    function escapeHtml(s) {
+      return String(s)
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#39;');
+    }
+
+    const dlgBack = document.getElementById('dlgBack');
+    let dlgBackHandler = null;
+
+    function setDialogBack(visible, handler = null) {
+      if (!dlgBack) return;
+      dlgBackHandler = typeof handler === 'function' ? handler : null;
+      dlgBack.classList.toggle('hidden', !visible);
+    }
+
+    dlgBack?.addEventListener('click', () => {
+      try {
+        if (typeof dlgBackHandler === 'function') dlgBackHandler();
+      } catch (e) {
+        toast('Unable to go back', e?.message || 'Try again');
+      }
+    });
+
+    function openDialog(title, bodyHtml) {
+      // If a dialog is mid-close animation, cancel it.
+      if (window.__dlgCloseTimer) {
+        try { clearTimeout(window.__dlgCloseTimer); } catch {}
+        window.__dlgCloseTimer = null;
+      }
+      setDialogBack(false, null);
+      dlgTitle.textContent = title;
+      dlgBody.innerHTML = bodyHtml;
+      overlay.classList.remove('closing');
+      overlay.classList.add('show');
+      overlay.setAttribute('aria-hidden', 'false');
+    }
+
+    function openContactReselectionModal(newUsername, password, contacts, groups) {
+      const selectedContacts = new Set();
+      const selectedGroups = new Set();
+
+      const contactsHtml = (contacts || []).map(c => `
+        <div class="contact-item" data-username="${escapeHtml(c.username)}">
+          <div class="avatar" aria-hidden="true" style="width: 38px; height: 38px; ${c.avatar_url ? `background-image:url('${escapeHtml(c.avatar_url)}')` : ''}"></div>
+          <div class="meta" style="flex: 1; min-width: 0;">
+            <strong style="display: block;">${escapeHtml(c.display_name)}</strong>
+            <span style="font-size: 12px; opacity: 0.7;">@${escapeHtml(c.username)}</span>
+          </div>
+          <button class="btn contact-toggle-btn" data-username="${escapeHtml(c.username)}" type="button">
+            <span class="plus-icon">+</span>
+            <span class="withdraw-icon" style="display: none;">−</span>
+          </button>
+        </div>
+      `).join('');
+
+      const groupsHtml = (groups || []).map(g => `
+        <div class="contact-item" data-group-id="${escapeHtml(g.id)}">
+          <div class="avatar" aria-hidden="true" style="width: 38px; height: 38px; display:flex; align-items:center; justify-content:center;">👥</div>
+          <div class="meta" style="flex: 1; min-width: 0;">
+            <strong style="display: block;">${escapeHtml(g.name || 'Group')}</strong>
+            <span style="font-size: 12px; opacity: 0.7;">Group #${escapeHtml(g.id)}</span>
+          </div>
+          <button class="btn contact-toggle-btn" data-group-id="${escapeHtml(g.id)}" type="button">
+            <span class="plus-icon">+</span>
+            <span class="withdraw-icon" style="display: none;">−</span>
+          </button>
+        </div>
+      `).join('');
+
+      function doneLabel() {
+        const c = selectedContacts.size;
+        const g = selectedGroups.size;
+        const parts = [];
+        if (c) parts.push(`${c} contact${c === 1 ? '' : 's'}`);
+        if (g) parts.push(`${g} group${g === 1 ? '' : 's'}`);
+        return `Done (${parts.length ? parts.join(', ') : '0 selected'})`;
+      }
+
+      openDialog('Reconnect after username change', `
+        <div class="dlg-card">
+          <div class="dlg-sec" style="color: rgba(255,165,0,1); font-weight: 600;">⚠️ Your connections will reset</div>
+          <p style="margin: 8px 0; font-size: 14px; opacity: 0.8;">
+            After changing your username to <strong>${escapeHtml(newUsername)}</strong>, all your current contacts will be removed and you will exit all groups.
+            Select the contacts you want to send new connection requests to, and the groups you want to request to re-join (an invite poll will be started in those groups).
+          </p>
+        </div>
+
+        <div class="dlg-card">
+          <div class="dlg-sec">Search</div>
+          <div class="dlg-searchbar" style="margin-top:0;">
+            <span class="sico" aria-hidden="true">🔍</span>
+            <input class="dlg-search" id="contactSearch" placeholder="Search contacts or groups..." autocomplete="off" />
+            <button class="iconbtn" type="button" id="clearContactSearch" aria-label="Clear">✕</button>
+          </div>
+        </div>
+
+        <div class="dlg-card">
+          <div class="dlg-sec">Your contacts (${(contacts || []).length})</div>
+          <div id="contactsList" style="max-height: 220px; overflow-y: auto;">
+            ${contactsHtml || '<p style="opacity: 0.6; text-align: center; padding: 20px;">No contacts found</p>'}
+          </div>
+        </div>
+
+        <div class="dlg-card">
+          <div class="dlg-sec">Your groups (${(groups || []).length})</div>
+          <div id="groupsList" style="max-height: 220px; overflow-y: auto;">
+            ${groupsHtml || '<p style="opacity: 0.6; text-align: center; padding: 20px;">No groups found</p>'}
+          </div>
+        </div>
+
+        <div class="dlg-actions">
+          <button class="btn primary" type="button" id="finalizeUsernameChange">
+            ${doneLabel()}
+          </button>
+        </div>
+      `);
+
+      setDialogBack(true, () => window.location.reload());
+
+      // Search functionality
+      const searchInput = document.getElementById('contactSearch');
+      const clearSearchBtn = document.getElementById('clearContactSearch');
+      
+      function filterContacts() {
+        const query = (searchInput?.value || '').trim().toLowerCase();
+        const items = document.querySelectorAll('.contact-item');
+        items.forEach(item => {
+          const u = (item.getAttribute('data-username') || '').toLowerCase();
+          const gid = (item.getAttribute('data-group-id') || '').toLowerCase();
+          const title = (item.querySelector('.meta strong')?.textContent || '').toLowerCase();
+          const subtitle = (item.querySelector('.meta span')?.textContent || '').toLowerCase();
+          if (!query || u.includes(query) || gid.includes(query) || title.includes(query) || subtitle.includes(query)) {
+            item.style.display = '';
+          } else {
+            item.style.display = 'none';
+          }
+        });
+      }
+
+      searchInput?.addEventListener('input', filterContacts);
+      clearSearchBtn?.addEventListener('click', () => {
+        if (searchInput) {
+          searchInput.value = '';
+          filterContacts();
+          searchInput.focus();
+        }
+      });
+
+      // Contact + group selection
+      const toggleButtons = document.querySelectorAll('.contact-toggle-btn');
+      toggleButtons.forEach(btn => {
+        btn.addEventListener('click', () => {
+          const username = btn.getAttribute('data-username');
+          const groupId = btn.getAttribute('data-group-id');
+          const plusIcon = btn.querySelector('.plus-icon');
+          const withdrawIcon = btn.querySelector('.withdraw-icon');
+
+          if (username) {
+            if (selectedContacts.has(username)) {
+              selectedContacts.delete(username);
+              plusIcon.style.display = '';
+              withdrawIcon.style.display = 'none';
+              btn.classList.remove('active');
+            } else {
+              selectedContacts.add(username);
+              plusIcon.style.display = 'none';
+              withdrawIcon.style.display = '';
+              btn.classList.add('active');
+            }
+          } else if (groupId) {
+            if (selectedGroups.has(groupId)) {
+              selectedGroups.delete(groupId);
+              plusIcon.style.display = '';
+              withdrawIcon.style.display = 'none';
+              btn.classList.remove('active');
+            } else {
+              selectedGroups.add(groupId);
+              plusIcon.style.display = 'none';
+              withdrawIcon.style.display = '';
+              btn.classList.add('active');
+            }
+          }
+
+          const doneBtn = document.getElementById('finalizeUsernameChange');
+          if (doneBtn) doneBtn.textContent = doneLabel();
+        });
+      });
+
+      // Finalize username change
+      document.getElementById('finalizeUsernameChange')?.addEventListener('click', async () => {
+        try {
+          const result = await fetch('/api/account/username/finalize', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              new_username: newUsername,
+              current_password: password,
+              selected_contacts: Array.from(selectedContacts),
+              selected_groups: Array.from(selectedGroups)
+            })
+          });
+          
+          const data = await result.json();
+          if (!result.ok) {
+            throw new Error(data.error || 'Failed to change username');
+          }
+          
+          const parts = [];
+          parts.push(`${data.requests_sent || 0} request(s) sent`);
+          if ((data.group_polls_started || 0) > 0) parts.push(`${data.group_polls_started} group poll(s) started`);
+          toast('Username changed', parts.join(' • '));
+          setTimeout(() => {
+            window.location.href = '/chats';
+          }, 1500);
+        } catch (e) {
+          toast('Change failed', e.message || 'Try again');
+        }
+      });
+    }
+
+    function closeDialog() {
+      if (!overlay.classList.contains('show')) return;
+      overlay.classList.remove('show');
+      overlay.classList.add('closing');
+      overlay.setAttribute('aria-hidden', 'true');
+
+      // Delay DOM cleanup so the close animation can play.
+      if (window.__dlgCloseTimer) {
+        try { clearTimeout(window.__dlgCloseTimer); } catch {}
+      }
+      window.__dlgCloseTimer = setTimeout(() => {
+        overlay.classList.remove('closing');
+        dlgBody.innerHTML = '';
+        setDialogBack(false, null);
+        window.__dlgCloseTimer = null;
+      }, 220);
+    }
+
+    dlgClose.addEventListener('click', closeDialog);
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) closeDialog();
+    });
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && overlay.classList.contains('show')) closeDialog();
+    });
+
+    // ------------------ Anchored Popover Menu ------------------
+    let popOpen = false;
+    let popOnCloseFocus = null;
+
+    // ------------------ NOVA Onboarding Tour (one-time) ------------------
+    let tourActive = false;
+    let tourTransitioning = false;
+    let tourStepIndex = 0;
+    let tourFocusEl = null;
+
+    async function markOnboardingSeen() {
+      try {
+        await fetch('/api/me/onboarding_seen', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ seen: true })
+        });
+      } catch {
+        // ignore
+      }
+    }
+
+    function setTourFocus(el) {
+      try {
+        if (tourFocusEl) tourFocusEl.classList.remove('tour-focus');
+      } catch {
+        // ignore
+      }
+      tourFocusEl = el || null;
+      try {
+        if (tourFocusEl) tourFocusEl.classList.add('tour-focus');
+      } catch {
+        // ignore
+      }
+    }
+
+    function startOnboardingTour() {
+      if (tourActive) return;
+      tourActive = true;
+      tourStepIndex = 0;
+
+      const steps = [
+        {
+          sel: '#openSidebarBtn',
+          align: 'start',
+          title: 'Chats sidebar',
+          desc: 'Open/close your chats list (mobile). On desktop, your contacts are always on the left.'
+        },
+        {
+          sel: '#search',
+          align: 'start',
+          title: 'Search',
+          desc: 'Filter contacts and groups quickly by name.'
+        },
+        {
+          sel: '#newChatBtn',
+          align: 'start',
+          title: 'New chat',
+          desc: 'Send a chat request by username. They must accept before you can message.'
+        },
+        {
+          sel: '.left-tools',
+          align: 'start',
+          title: 'Quick actions dock',
+          desc: 'Settings, create group, and Menu (requests, support, logout) live here.'
+        },
+        {
+          sel: '#chatKebab',
+          align: 'end',
+          title: 'Chat options (⋮)',
+          desc: 'Search, details, wallpaper, clear chat, remove contact, and group options.'
+        },
+        {
+          sel: '#composer',
+          align: 'end',
+          title: 'Message composer',
+          desc: 'Type messages, add emojis/attachments, and send.'
+        },
+        {
+          sel: '#novaFab',
+          align: 'start',
+          title: 'NOVA assistant',
+          desc: 'Tap the NOVA mascot to open the assistant. Ask “how do I…” questions about LinkUp anytime.'
+        },
+      ];
+
+      function findAnchor(i) {
+        const step = steps[i];
+        if (!step) return null;
+        return document.querySelector(step.sel);
+      }
+
+      function openStep(i) {
+        if (!tourActive) return;
+        let idx = Number(i);
+        if (!Number.isFinite(idx)) idx = 0;
+        idx = Math.max(0, Math.min(steps.length - 1, idx));
+
+        // Skip missing anchors gracefully.
+        let anchor = findAnchor(idx);
+        let guard = 0;
+        while (!anchor && idx < steps.length - 1 && guard < steps.length) {
+          idx += 1;
+          anchor = findAnchor(idx);
+          guard += 1;
+        }
+        if (!anchor) {
+          tourActive = false;
+          setTourFocus(null);
+          return;
+        }
+
+        tourStepIndex = idx;
+        setTourFocus(anchor);
+
+        const step = steps[idx];
+        const isFirst = idx === 0;
+        const isLast = idx === steps.length - 1;
+
+        const items = [
+          {
+            type: 'note',
+            label: `Welcome to LinkUp • ${idx + 1}/${steps.length}`,
+            desc: `${step.title}: ${step.desc}`,
+            chips: ['NOVA tour']
+          },
+          { type: 'sep' },
+        ];
+
+        if (!isFirst) {
+          items.push({
+            id: 'prev',
+            icon: '←',
+            label: 'Previous',
+            desc: 'Go back one step',
+            onClick: () => openStep(tourStepIndex - 1)
+          });
+        }
+
+        items.push({
+          id: isLast ? 'finish' : 'next',
+          icon: isLast ? '✓' : '→',
+          label: isLast ? 'Finish' : 'Next',
+          desc: isLast ? 'You’re all set' : 'Continue the tour',
+          tone: 'primary',
+          onClick: () => {
+            if (isLast) {
+              markOnboardingSeen();
+              tourActive = false;
+              setTourFocus(null);
+              closePopMenu();
+              toast('Welcome to LinkUp', 'Tour completed');
+              return;
+            }
+            openStep(tourStepIndex + 1);
+          }
+        });
+
+        items.push({
+          id: 'skip',
+          icon: '✕',
+          label: 'Skip',
+          desc: 'Close the tour',
+          onClick: () => {
+            markOnboardingSeen();
+            tourActive = false;
+            setTourFocus(null);
+            closePopMenu();
+          }
+        });
+
+        try { anchor.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' }); } catch {}
+
+        tourTransitioning = true;
+        openPopMenu({
+          anchorEl: anchor,
+          title: 'NOVA',
+          items,
+          align: step.align || 'start',
+          focusBackEl: anchor
+        });
+        tourTransitioning = false;
+      }
+
+      setTimeout(() => openStep(0), 220);
+    }
+
+    function clamp(n, a, b) {
+      const x = Number(n);
+      return Math.max(a, Math.min(b, x));
+    }
+
+    function closePopMenu() {
+      if (!popMenu || !popScrim) return;
+      if (!popOpen) return;
+      popOpen = false;
+      popMenu.classList.remove('show');
+      popScrim.classList.remove('show');
+      popMenu.setAttribute('aria-hidden', 'true');
+      popScrim.setAttribute('aria-hidden', 'true');
+      popMenu.innerHTML = '';
+      popMenu.style.left = '';
+      popMenu.style.top = '';
+      popMenu.style.right = '';
+      popMenu.style.bottom = '';
+      popMenu.dataset.align = '';
+
+      // If a tour step menu was closed manually (X/scrim/Esc), clear highlight and stop the tour.
+      if (tourActive && !tourTransitioning) {
+        markOnboardingSeen();
+        tourActive = false;
+        setTourFocus(null);
+      }
+
+      const toFocus = popOnCloseFocus;
+      popOnCloseFocus = null;
+      if (toFocus && typeof toFocus.focus === 'function') {
+        try { toFocus.focus(); } catch {}
+      }
+    }
+
+    function positionPopMenu(anchorEl, align = 'start') {
+      if (!popMenu) return;
+      const padding = 10;
+      const gap = 10;
+      const vw = window.innerWidth || 0;
+      const vh = window.innerHeight || 0;
+      const rect = anchorEl?.getBoundingClientRect?.();
+      if (!rect) return;
+
+      // Ensure we can measure the menu.
+      const mrect = popMenu.getBoundingClientRect();
+
+      let left = rect.left;
+      if (align === 'end') left = rect.right - mrect.width;
+      left = clamp(left, padding, Math.max(padding, vw - mrect.width - padding));
+
+      // Prefer below, but flip above if needed.
+      let top = rect.bottom + gap;
+      const wouldOverflowBottom = (top + mrect.height) > (vh - padding);
+      if (wouldOverflowBottom) top = rect.top - mrect.height - gap;
+      top = clamp(top, padding, Math.max(padding, vh - mrect.height - padding));
+
+      popMenu.style.left = `${Math.round(left)}px`;
+      popMenu.style.top = `${Math.round(top)}px`;
+      popMenu.dataset.align = align;
+    }
+
+    function openPopMenu({ anchorEl, title, items, align = 'start', focusBackEl = null }) {
+      if (!popMenu || !popScrim || !anchorEl) return;
+      closeDialog();
+      closePopMenu();
+
+      popOnCloseFocus = focusBackEl;
+      const safeTitle = escapeHtml(title || 'Options');
+
+      const rows = (Array.isArray(items) ? items : [])
+        .filter(Boolean)
+        .map((it, idx) => {
+          const kind = String(it.type || '').trim();
+          if (kind === 'sep') {
+            return `<div class="pop-sep" style="--d:${idx * 18}ms"></div>`;
+          }
+          if (kind === 'note') {
+            const nTitle = escapeHtml(it.label || '');
+            const nDesc = escapeHtml(it.desc || '');
+            const chips = Array.isArray(it.chips) ? it.chips : [];
+            return `
+              <div class="pop-note" style="--d:${idx * 18}ms">
+                <div class="n-top">
+                  <div class="n-title">${nTitle}</div>
+                  <div class="n-chips">${chips.map((c) => `<span class="badge">${escapeHtml(String(c))}</span>`).join('')}</div>
+                </div>
+                ${nDesc ? `<div class="n-sub">${nDesc}</div>` : ''}
+              </div>
+            `;
+          }
+
+          const id = escapeHtml(it.id || '');
+          const label = escapeHtml(it.label || 'Action');
+          const desc = escapeHtml(it.desc || '');
+          const tone = (it.tone === 'danger' || it.tone === 'primary') ? it.tone : '';
+          const ico = escapeHtml(it.icon || '');
+          return `
+            <button class="pop-item ${tone}" type="button" data-pop-action="${id}" role="menuitem" style="--d:${idx * 18}ms">
+              ${ico ? `<span class="pop-ico" aria-hidden="true">${ico}</span>` : `<span class="pop-ico" aria-hidden="true">•</span>`}
+              <div class="pop-left">
+                <strong>${label}</strong>
+                ${desc ? `<span>${desc}</span>` : ''}
+              </div>
+              ${it.short ? `<span class="pop-short">${escapeHtml(it.short)}</span>` : ''}
+            </button>
+          `;
+        })
+        .join('');
+
+      popMenu.innerHTML = `
+        <div class="pop-hd">
+          <strong>${safeTitle}</strong>
+          <button class="pop-x" type="button" data-pop-action="__close" aria-label="Close">✕</button>
+        </div>
+        <div class="pop-bd">${rows || '<div class="hint" style="border-top:0;">No actions</div>'}</div>
+      `;
+
+      popScrim.classList.add('show');
+      popMenu.classList.add('show');
+      popScrim.setAttribute('aria-hidden', 'false');
+      popMenu.setAttribute('aria-hidden', 'false');
+      popOpen = true;
+
+      // Position after it is visible/measurable.
+      positionPopMenu(anchorEl, align);
+      requestAnimationFrame(() => positionPopMenu(anchorEl, align));
+
+      const onClick = (ev) => {
+        const btn = ev.target?.closest?.('[data-pop-action]');
+        if (!btn) return;
+        const action = (btn.getAttribute('data-pop-action') || '').trim();
+        if (!action) return;
+        if (action === '__close') {
+          closePopMenu();
+          return;
+        }
+        const handler = popMenu.__handlers?.get(action);
+
+        // Tour navigation uses the same popover system. Closing the popover normally
+        // would stop the tour (manual close). When moving to next/previous step, treat
+        // it as a transition instead.
+        const isTourNav = tourActive && (action === 'next' || action === 'prev');
+        if (isTourNav) {
+          tourTransitioning = true;
+          closePopMenu();
+          try {
+            if (typeof handler === 'function') handler();
+          } finally {
+            tourTransitioning = false;
+          }
+          return;
+        }
+
+        closePopMenu();
+        if (typeof handler === 'function') handler();
+      };
+
+      popMenu.onclick = onClick;
+
+      // Build handler map.
+      const map = new Map();
+      for (const it of (Array.isArray(items) ? items : [])) {
+        if (!it || !it.id) continue;
+        if (typeof it.onClick === 'function') map.set(String(it.id), it.onClick);
+      }
+      popMenu.__handlers = map;
+
+      // Initial focus for accessibility.
+      const first = popMenu.querySelector('.pop-item');
+      if (first) {
+        try { first.focus(); } catch {}
+      }
+    }
+
+    popScrim?.addEventListener('click', closePopMenu);
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && popOpen) closePopMenu();
+    });
+    window.addEventListener('resize', () => {
+      if (!popOpen) return;
+      // We don't know the anchor here; the next open will re-position.
+      // Keep current position; it will be clamped by CSS.
+    });
+
+    function fmtTime(iso) {
+      try {
+        const d = new Date(iso);
+        return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      } catch {
+        return '';
+      }
+    }
+
+    function fmtDay(iso) {
+      try {
+        const d = new Date(iso);
+        return d.toLocaleDateString([], { year: 'numeric', month: 'short', day: '2-digit' });
+      } catch {
+        return '';
+      }
+    }
+
+    function fmtBytes(n) {
+      const num = Number(n || 0);
+      if (!Number.isFinite(num) || num <= 0) return '';
+      const units = ['B', 'KB', 'MB', 'GB'];
+      let v = num;
+      let i = 0;
+      while (v >= 1024 && i < units.length - 1) {
+        v /= 1024;
+        i += 1;
+      }
+      return `${v.toFixed(v >= 10 || i === 0 ? 0 : 1)} ${units[i]}`;
+    }
+
+    function insertAtCursor(input, text) {
+      if (!input) return;
+      const start = input.selectionStart ?? input.value.length;
+      const end = input.selectionEnd ?? input.value.length;
+      const before = input.value.slice(0, start);
+      const after = input.value.slice(end);
+      input.value = before + text + after;
+      const pos = start + text.length;
+      try {
+        input.focus();
+        input.setSelectionRange(pos, pos);
+      } catch {
+        // ignore
+      }
+    }
+
+    function renderMessages(msgs) {
+      messagesEl.innerHTML = '';
+      if (activeKind === 'group') {
+        if (!activeGroupId) return;
+      } else {
+        if (!activeUsername) return;
+      }
+
+      // Keep a small cache so we only animate truly-new messages.
+      const seen = (window.__seenMsgIds instanceof Set) ? window.__seenMsgIds : new Set();
+      window.__seenMsgIds = seen;
+
+      const msgById = new Map();
+      window.__msgById = msgById;
+
+      if (!msgs.length) {
+        const hint = document.createElement('div');
+        hint.className = 'hint';
+        hint.textContent = 'No messages yet. Say hi 👋';
+        messagesEl.appendChild(hint);
+        return;
+      }
+
+      let lastDay = '';
+      let lastSender = '';
+
+      for (const m of msgs) {
+        msgById.set(String(m.id), m);
+
+        const day = fmtDay(m.created_at);
+        if (day && day !== lastDay) {
+          lastDay = day;
+          const sep = document.createElement('div');
+          sep.className = 'daysep';
+          sep.textContent = day;
+          messagesEl.appendChild(sep);
+          lastSender = '';
+        }
+
+        const div = document.createElement('div');
+        const isOut = (m.sender_username || '') === meUsername;
+        div.className = 'bubble ' + (isOut ? 'out' : 'in');
+        div.dataset.mid = String(m.id);
+
+        const mid = String(m.id);
+        if (!seen.has(mid)) {
+          div.classList.add('enter');
+          seen.add(mid);
+        }
+
+        const sender = (m.sender_username || '');
+        const isCont = sender && sender === lastSender;
+        if (isCont) div.classList.add('cont');
+        lastSender = sender;
+
+        const body = document.createElement('div');
+        body.className = 'body';
+
+        if (m.reply && !m.deleted_for_all) {
+          const rq = document.createElement('div');
+          rq.className = 'rq';
+
+          const who = document.createElement('div');
+          who.className = 'rq-who';
+          who.textContent = (m.reply.sender_username || 'unknown');
+
+          const snip = document.createElement('div');
+          snip.className = 'rq-text';
+          if (m.reply.deleted_for_all) {
+            snip.textContent = 'Message deleted';
+            snip.classList.add('rq-muted');
+          } else {
+            const t = (m.reply.text || '').trim();
+            snip.textContent = t || (m.reply.has_attachment ? 'Attachment' : 'Message');
+          }
+
+          rq.appendChild(who);
+          rq.appendChild(snip);
+          body.appendChild(rq);
+        }
+
+        if (m.deleted_for_all) {
+          div.classList.add('deleted');
+          const text = document.createElement('div');
+          text.className = 'text deleted-text';
+          text.textContent = 'Message deleted';
+          body.appendChild(text);
+        } else {
+          const hasAttachment = !!(m.attachment_url);
+          if (hasAttachment) {
+          const wrap = document.createElement('div');
+          wrap.className = 'att';
+
+          const url = m.attachment_url;
+          const name = m.attachment_name || 'attachment';
+          const mime = (m.attachment_mime || '').toLowerCase();
+          const isImage = mime.startsWith('image/') || /\.(png|jpe?g|webp|gif)$/i.test(url);
+
+          if (isImage) {
+            const a = document.createElement('a');
+            a.href = url;
+            a.target = '_blank';
+            a.rel = 'noopener noreferrer';
+            const img = document.createElement('img');
+            img.className = 'att-img';
+            img.alt = name;
+            img.src = url;
+            a.appendChild(img);
+            wrap.appendChild(a);
+          } else {
+            const a = document.createElement('a');
+            a.className = 'att-file';
+            a.href = url;
+            a.target = '_blank';
+            a.rel = 'noopener noreferrer';
+            a.textContent = `⬇ ${name}`;
+            wrap.appendChild(a);
+          }
+
+          const meta = document.createElement('div');
+          meta.className = 'att-meta';
+          const size = fmtBytes(m.attachment_size);
+          meta.textContent = [m.attachment_mime || '', size].filter(Boolean).join(' • ');
+          if (meta.textContent) wrap.appendChild(meta);
+
+          body.appendChild(wrap);
+
+          }
+
+          if (m.content) {
+            const text = document.createElement('div');
+            text.className = 'text';
+            text.textContent = m.content;
+            body.appendChild(text);
+          }
+        }
+
+        div.appendChild(body);
+
+        const t = document.createElement('span');
+        t.className = 'time';
+        const baseTime = fmtTime(m.created_at);
+        const marks = [m.edited_at ? 'edited' : '', m.starred ? '★' : '', m.pinned ? '📌' : ''].filter(Boolean);
+        t.textContent = marks.length ? `${baseTime} • ${marks.join(' ')}` : baseTime;
+        div.appendChild(t);
+
+        messagesEl.appendChild(div);
+      }
+
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
+
+    function flashAndScrollTo(mid) {
+      const el = messagesEl?.querySelector?.(`.bubble[data-mid="${CSS.escape(String(mid))}"]`);
+      if (!el) return false;
+      el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      el.classList.remove('hit');
+      // force reflow to restart animation
+      void el.offsetWidth;
+      el.classList.add('hit');
+      setTimeout(() => el.classList.remove('hit'), 1100);
+      return true;
+    }
+
+    async function apiPost(path, bodyObj) {
+      const res = await fetch(path, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: bodyObj ? { 'Content-Type': 'application/json' } : undefined,
+        body: bodyObj ? JSON.stringify(bodyObj) : undefined
+      });
+      if (!res.ok) {
+        let data = {};
+        try {
+          data = await res.clone().json();
+        } catch {
+          data = {};
+        }
+
+        if (data && data.error) {
+          throw new Error(String(data.error));
+        }
+
+        // Fall back to a compact HTTP status message when the response isn't JSON.
+        const msg = res.status ? `HTTP ${res.status}${res.statusText ? ` ${res.statusText}` : ''}` : 'Request failed';
+        throw new Error(msg);
+      }
+      return await res.json().catch(() => ({}));
+    }
+
+    async function copyToClipboard(text) {
+      const t = String(text || '');
+      if (!t) return;
+      try {
+        await navigator.clipboard.writeText(t);
+        return;
+      } catch {
+        // fallback
+      }
+      const ta = document.createElement('textarea');
+      ta.value = t;
+      ta.setAttribute('readonly', 'true');
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+
+    function openMessageMenu(m, anchorEl) {
+      const isGroupChat = activeKind === 'group';
+      const isMine = (m.sender_username || '') === meUsername;
+      const canEdit = !!m.can_edit;
+      const canDelAll = !!m.can_delete_for_everyone;
+      const isDeleted = !!m.deleted_for_all;
+
+      const copyText = (m.content || '').trim() || (m.attachment_url || '').trim();
+      const canForward = !isDeleted && !!(m.content || '').trim();
+
+      const items = [];
+
+      if (!isDeleted) {
+        items.push({
+          id: 'reply',
+          icon: '↩',
+          label: 'Reply',
+          desc: 'Reply with a quoted preview',
+          tone: 'primary',
+          onClick: () => {
+            setReplyTo(m);
+            messageInput?.focus();
+          }
+        });
+      }
+
+      if (canForward) {
+        items.push({
+          id: 'forward',
+          icon: '➜',
+          label: 'Forward',
+          desc: 'Send this text to another contact',
+          onClick: () => {
+        const candidates = Array.from(document.querySelectorAll('#chatList .chat'))
+          .map((a) => (a.getAttribute('data-username') || '').trim())
+          .filter(Boolean);
+        const uniq = Array.from(new Set(candidates));
+        const options = uniq
+          .map((u) => `<option value="${escapeHtml(u)}">${escapeHtml(u === meUsername ? 'Saved Messages' : u)}</option>`)
+          .join('');
+
+        openDialog('Forward message', `
+          <div class="row">
+            <div class="left">
+              <strong>Select contact</strong>
+              <span>Text-only forwarding</span>
+            </div>
+          </div>
+          <select class="dlg-input" id="fwdTo">${options}</select>
+          <div class="dlg-actions">
+            <button class="btn" type="button" id="fwdCancel">Cancel</button>
+            <button class="btn primary" type="button" id="fwdSend">Send</button>
+          </div>
+        `);
+
+        document.getElementById('fwdCancel')?.addEventListener('click', closeDialog);
+        document.getElementById('fwdSend')?.addEventListener('click', async () => {
+          const to = (document.getElementById('fwdTo')?.value || '').trim();
+          if (!to) return;
+          try {
+            const res = await fetch(`/api/messages/${encodeURIComponent(to)}`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ content: (m.content || '') })
+            });
+            if (!res.ok) {
+              const d = await res.json().catch(() => ({}));
+              throw new Error(d.error || 'Failed to forward');
+            }
+            closeDialog();
+            toast('Forwarded');
+            if (to === activeUsername) await refreshMessages();
+          } catch (e) {
+            toast('Forward failed', e.message || 'Try again');
+          }
+        });
+          }
+        });
+      }
+
+      if (copyText) {
+        items.push({
+          id: 'copy',
+          icon: '⧉',
+          label: 'Copy',
+          desc: 'Copy text or link',
+          onClick: async () => {
+            try {
+              await copyToClipboard(copyText);
+              toast('Copied');
+            } catch {
+              toast('Copy failed');
+            }
+          }
+        });
+      }
+
+      if (!isDeleted && !isGroupChat) {
+        items.push({
+          id: 'star',
+          icon: m.starred ? '☆' : '★',
+          label: m.starred ? 'Unstar' : 'Star',
+          desc: 'Save for later (only you can see)',
+          onClick: async () => {
+            try {
+              await apiPost(`/api/message/${encodeURIComponent(m.id)}/star`, { star: !m.starred });
+              await refreshMessages();
+            } catch (e) {
+              toast('Star failed', e.message || 'Try again');
+            }
+          }
+        });
+
+        items.push({
+          id: 'pin',
+          icon: '📌',
+          label: m.pinned ? 'Unpin' : 'Pin',
+          desc: 'Pin marker (only you can see)',
+          onClick: async () => {
+            try {
+              await apiPost(`/api/message/${encodeURIComponent(m.id)}/pin`, { pin: !m.pinned });
+              await refreshMessages();
+            } catch (e) {
+              toast('Pin failed', e.message || 'Try again');
+            }
+          }
+        });
+      }
+
+      if (isMine && canEdit && !isDeleted && !isGroupChat) {
+        items.push({
+          id: 'edit',
+          icon: '✎',
+          label: 'Edit',
+          desc: 'You can edit within 30 seconds',
+          onClick: () => {
+        const current = (m.content || '');
+        openDialog('Edit message', `
+          <textarea class="dlg-input" id="editContent" style="min-height: 120px; resize: vertical;">${escapeHtml(current)}</textarea>
+          <div class="dlg-actions">
+            <button class="btn" type="button" id="editCancel">Cancel</button>
+            <button class="btn primary" type="button" id="editSave">Save</button>
+          </div>
+        `);
+        document.getElementById('editCancel')?.addEventListener('click', closeDialog);
+        document.getElementById('editSave')?.addEventListener('click', async () => {
+          const content = (document.getElementById('editContent')?.value || '').trim();
+          try {
+            await apiPost(`/api/message/${encodeURIComponent(m.id)}/edit`, { content });
+            closeDialog();
+            toast('Edited');
+            await refreshMessages();
+          } catch (e) {
+            toast('Edit failed', e.message || 'Try again');
+          }
+        });
+          }
+        });
+      }
+
+      if (!isGroupChat) {
+        items.push({
+          id: 'delme',
+          icon: '🗑',
+          label: 'Delete for me',
+          desc: 'Removes it only from your view',
+          tone: 'danger',
+          onClick: () => {
+            openDialog('Delete message', `
+              <div class="hint">This will remove the message only for you.</div>
+              <div class="dlg-actions">
+                <button class="btn" type="button" id="delCancel">Cancel</button>
+                <button class="btn danger" type="button" id="delConfirm">Delete</button>
+              </div>
+            `);
+            document.getElementById('delCancel')?.addEventListener('click', closeDialog);
+            document.getElementById('delConfirm')?.addEventListener('click', async () => {
+              try {
+                await apiPost(`/api/message/${encodeURIComponent(m.id)}/delete_for_me`);
+                closeDialog();
+                toast('Deleted');
+                await refreshMessages();
+              } catch (e) {
+                toast('Delete failed', e.message || 'Try again');
+              }
+            });
+          }
+        });
+      }
+
+      if (isMine && canDelAll && !isDeleted && !isGroupChat) {
+        items.push({
+          id: 'delall',
+          icon: '🧨',
+          label: 'Delete for everyone',
+          desc: 'Available for 30 seconds',
+          tone: 'danger',
+          onClick: () => {
+            openDialog('Delete for everyone', `
+              <div class="hint">This will delete the message for everyone (only within 30 seconds).</div>
+              <div class="dlg-actions">
+                <button class="btn" type="button" id="delAllCancel">Cancel</button>
+                <button class="btn danger" type="button" id="delAllConfirm">Delete</button>
+              </div>
+            `);
+            document.getElementById('delAllCancel')?.addEventListener('click', closeDialog);
+            document.getElementById('delAllConfirm')?.addEventListener('click', async () => {
+              try {
+                await apiPost(`/api/message/${encodeURIComponent(m.id)}/delete_for_everyone`);
+                closeDialog();
+                toast('Deleted for everyone');
+                await refreshMessages();
+              } catch (e) {
+                toast('Delete failed', e.message || 'Try again');
+              }
+            });
+          }
+        });
+      }
+
+      const align = (anchorEl?.classList?.contains('out')) ? 'end' : 'start';
+      openPopMenu({
+        anchorEl: anchorEl || messagesEl,
+        title: 'Message',
+        items,
+        align,
+        focusBackEl: anchorEl
+      });
+    }
+
+    messagesEl?.addEventListener('click', (e) => {
+      if (e.target?.closest?.('a, button, input, textarea, select, label')) return;
+      const bubble = e.target?.closest?.('.bubble');
+      if (!bubble) return;
+      const mid = bubble.dataset.mid;
+      const m = mid && window.__msgById ? window.__msgById.get(String(mid)) : null;
+      if (!m) return;
+      openMessageMenu(m, bubble);
+    });
+
+    let lastHash = '';
+    let firstLoad = true;
+    async function refreshMessages() {
+      if (activeKind === 'group') {
+        if (!activeGroupId) return;
+      } else {
+        if (!activeUsername) return;
+      }
+      if (firstLoad) {
+        firstLoad = false;
+        messagesEl.innerHTML = '<div class="hint">Loading messages…</div>';
+      }
+      const url = (activeKind === 'group')
+        ? `/api/groups/${encodeURIComponent(String(activeGroupId))}/messages`
+        : `/api/messages/${encodeURIComponent(activeUsername)}`;
+
+      const res = await fetch(url);
+      if (!res.ok) {
+        // If it's not a contact / auth issue, show a hint
+        if (res.status === 403) {
+          messagesEl.innerHTML = activeKind === 'group'
+            ? '<div class="hint">You must be a member to view this group.</div>'
+            : '<div class="hint">You can only message accepted contacts.</div>';
+          if (activeKind !== 'group') toast('Not a contact', 'Wait for acceptance');
+        }
+        return;
+      }
+      const data = normalizeTransportMessages(await res.json());
+      window.__lastMsgs = Array.isArray(data) ? data : [];
+      const h = JSON.stringify(data);
+      if (h !== lastHash) {
+        lastHash = h;
+        renderMessages(data);
+      }
+    }
+
+    async function loadUserPublic(username) {
+      const res = await fetch(`/api/users/${encodeURIComponent(username)}/public`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Unable to load details');
+      return data;
+    }
+
+    function openWallpaperPicker() {
+      const peerKey = wallpaperPeerKey();
+      if (!peerKey) return;
+      const isGroup = activeKind === 'group';
+      const isSelf = (!isGroup) && (activeUsername === meUsername);
+
+      const saved = getSavedWallpaper(peerKey);
+      const curId = saved.id || 'default';
+
+      const wallpapers = [
+        {
+          id: 'default',
+          name: 'Default',
+          desc: 'Theme wallpaper',
+          thumb: ''
+        },
+        {
+          id: 'aurora',
+          name: 'Aurora',
+          desc: 'Soft neon glow',
+          thumb: 'radial-gradient(920px 620px at 12% 16%, rgba(99, 102, 241, 0.20), transparent 60%), radial-gradient(760px 560px at 88% 20%, rgba(34, 211, 238, 0.16), transparent 62%), radial-gradient(860px 640px at 70% 84%, rgba(16, 185, 129, 0.14), transparent 60%), linear-gradient(180deg, rgba(0,0,0,0.10), rgba(0,0,0,0.24))'
+        },
+        {
+          id: 'sunset',
+          name: 'Sunset',
+          desc: 'Warm and cozy',
+          thumb: 'radial-gradient(860px 640px at 18% 22%, rgba(251, 146, 60, 0.18), transparent 62%), radial-gradient(740px 560px at 84% 28%, rgba(244, 63, 94, 0.15), transparent 62%), radial-gradient(820px 620px at 60% 92%, rgba(168, 85, 247, 0.14), transparent 62%), linear-gradient(180deg, rgba(0,0,0,0.06), rgba(0,0,0,0.22))'
+        },
+        {
+          id: 'grid',
+          name: 'Blueprint',
+          desc: 'Subtle grid',
+          thumb: 'radial-gradient(820px 620px at 18% 20%, rgba(6, 182, 212, 0.12), transparent 60%), radial-gradient(860px 620px at 86% 78%, rgba(124, 58, 237, 0.12), transparent 60%), repeating-linear-gradient(0deg, rgba(255,255,255,0.045), rgba(255,255,255,0.045) 1px, rgba(0,0,0,0.00) 1px, rgba(0,0,0,0.00) 18px), repeating-linear-gradient(90deg, rgba(255,255,255,0.045), rgba(255,255,255,0.045) 1px, rgba(0,0,0,0.00) 1px, rgba(0,0,0,0.00) 18px)'
+        },
+        {
+          id: 'paper',
+          name: 'Paper',
+          desc: 'Clean texture',
+          thumb: 'linear-gradient(180deg, rgba(255,255,255,0.05), rgba(0,0,0,0.02)), repeating-linear-gradient(0deg, rgba(255,255,255,0.04), rgba(255,255,255,0.04) 2px, rgba(0,0,0,0.00) 2px, rgba(0,0,0,0.00) 10px), radial-gradient(900px 700px at 18% 18%, rgba(255,255,255,0.06), transparent 60%)'
+        },
+        {
+          id: 'confetti',
+          name: 'Confetti',
+          desc: 'Fun pattern',
+          thumb: 'radial-gradient(820px 640px at 20% 18%, rgba(31, 207, 151, 0.10), transparent 62%), radial-gradient(780px 620px at 84% 30%, rgba(34, 211, 238, 0.10), transparent 62%), repeating-conic-gradient(from 0deg, rgba(255,255,255,0.055) 0 8deg, rgba(0,0,0,0.00) 8deg 20deg), linear-gradient(180deg, rgba(0,0,0,0.04), rgba(0,0,0,0.18))'
+        },
+        {
+          id: 'custom',
+          name: 'Custom',
+          desc: 'Upload image',
+          thumb: saved.img ? `linear-gradient(180deg, rgba(0,0,0,0.35), rgba(0,0,0,0.35)), url("${saved.img}")` : 'radial-gradient(720px 540px at 20% 20%, var(--msg-wall1), transparent 55%), radial-gradient(680px 560px at 80% 60%, var(--msg-wall2), transparent 60%)'
+        }
+      ];
+
+      openDialog('Wallpaper', `
+        <div class="hint" style="margin-top:0;">
+          Choose a background for this ${isGroup ? 'group' : (isSelf ? 'notes' : 'chat')}. Stored only on this device.
+        </div>
+
+        <div class="wall-grid">
+          ${wallpapers.map((w) => {
+            const active = (w.id === curId) ? 'active' : '';
+            const style = w.thumb ? `style="--thumb:${escapeHtml(w.thumb)}"` : '';
+            return `
+              <button class="wall-item ${active}" type="button" data-wall-id="${escapeHtml(w.id)}" ${style}>
+                <div class="wall-thumb"></div>
+                <div class="wall-name">${escapeHtml(w.name)}</div>
+                <div class="wall-desc">${escapeHtml(w.desc)}</div>
+              </button>
+            `;
+          }).join('')}
+        </div>
+
+        <div class="dlg-actions">
+          <button class="btn" type="button" id="wallReset">Reset</button>
+          <button class="btn primary" type="button" id="wallUploadBtn">Upload</button>
+          <input class="wall-file" id="wallImgInput" type="file" accept="image/*" style="display:none" />
+        </div>
+      `);
+
+      function setChoice(id, img) {
+        const wid = String(id || 'default');
+        if (wid === 'default') {
+          clearWallpaper(peerKey);
+          applyWallpaper('default', '');
+          toast('Wallpaper reset');
+          closeDialog();
+          return;
+        }
+        if (wid === 'custom') {
+          saveWallpaper(peerKey, 'custom', img || '');
+          applyWallpaper('custom', img || '');
+          toast('Wallpaper set');
+          closeDialog();
+          return;
+        }
+        saveWallpaper(peerKey, wid, '');
+        applyWallpaper(wid, '');
+        toast('Wallpaper set');
+        closeDialog();
+      }
+
+      dlgBody.querySelectorAll('.wall-item').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const id = (btn.getAttribute('data-wall-id') || 'default').trim();
+          if (id === 'custom') {
+            const input = document.getElementById('wallImgInput');
+            const latest = getSavedWallpaper(peerKey);
+            if (latest.img) {
+              setChoice('custom', latest.img);
+              return;
+            }
+            input?.click();
+            return;
+          }
+          setChoice(id, '');
+        });
+      });
+
+      document.getElementById('wallReset')?.addEventListener('click', () => setChoice('default', ''));
+      document.getElementById('wallUploadBtn')?.addEventListener('click', () => {
+        const input = document.getElementById('wallImgInput');
+        input?.click();
+      });
+
+      const fileInput = document.getElementById('wallImgInput');
+      fileInput?.addEventListener('change', () => {
+        const f = fileInput.files && fileInput.files[0] ? fileInput.files[0] : null;
+        if (!f) return;
+        if (f.size > 700 * 1024) {
+          toast('Image too large', 'Please choose ≤ 700KB');
+          fileInput.value = '';
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+          if (!dataUrl.startsWith('data:image/')) {
+            toast('Unsupported file', 'Please pick an image');
+            return;
+          }
+          setChoice('custom', dataUrl);
+          fileInput.value = '';
+        };
+        reader.onerror = () => toast('Upload failed', 'Try a different image');
+        reader.readAsDataURL(f);
+      });
+    }
+
+    function openChatOptions() {
+      if (!activeUsername) return;
+      const isSelf = activeUsername === meUsername;
+
+      openDialog('Chat options', `
+        <div class="row">
+          <div style="display:flex; gap:12px; align-items:center; min-width:0;">
+            <div class="row-ico" aria-hidden="true">🔎</div>
+            <div class="left">
+              <strong>Search in chat</strong>
+              <span>Find messages by text</span>
+            </div>
+          </div>
+          <button class="btn" type="button" id="chatOptSearch">Search</button>
+        </div>
+
+        <div class="row">
+          <div style="display:flex; gap:12px; align-items:center; min-width:0;">
+            <div class="row-ico" aria-hidden="true">ℹ️</div>
+            <div class="left">
+              <strong>See details</strong>
+              <span>${isSelf ? 'Your private notes chat' : 'Profile and info'}</span>
+            </div>
+          </div>
+          <button class="btn" type="button" id="chatOptDetails">Open</button>
+        </div>
+
+        <div class="row">
+          <div style="display:flex; gap:12px; align-items:center; min-width:0;">
+            <div class="row-ico" aria-hidden="true">🖼️</div>
+            <div class="left">
+              <strong>Wallpaper</strong>
+              <span>Set a unique background for this chat</span>
+            </div>
+          </div>
+          <button class="btn" type="button" id="chatOptWallpaper">Choose</button>
+        </div>
+
+        <div class="row">
+          <div style="display:flex; gap:12px; align-items:center; min-width:0;">
+            <div class="row-ico" aria-hidden="true">🧹</div>
+            <div class="left">
+              <strong>Clear chat</strong>
+              <span>Hides this conversation for you</span>
+            </div>
+          </div>
+          <button class="btn danger" type="button" id="chatOptClear">Clear</button>
+        </div>
+
+        <div class="row">
+          <div style="display:flex; gap:12px; align-items:center; min-width:0;">
+            <div class="row-ico" aria-hidden="true">↩</div>
+            <div class="left">
+              <strong>Close chat</strong>
+              <span>Return to chats list</span>
+            </div>
+          </div>
+          <button class="btn" type="button" id="chatOptClose">Close</button>
+        </div>
+
+        <div class="dlg-actions">
+          <button class="btn" type="button" id="chatOptDismiss">Done</button>
+        </div>
+      `);
+
+      document.getElementById('chatOptDismiss')?.addEventListener('click', closeDialog);
+
+      document.getElementById('chatOptWallpaper')?.addEventListener('click', openWallpaperPicker);
+
+      document.getElementById('chatOptClose')?.addEventListener('click', () => {
+        window.location.href = `{{ url_for('chats') }}`;
+      });
+
+      document.getElementById('chatOptClear')?.addEventListener('click', () => {
+        openDialog('Clear chat', `
+          <div class="hint">This hides the chat only for you (delete-for-me). This cannot be undone.</div>
+          <div class="dlg-actions">
+            <button class="btn" type="button" id="ccCancel2">Cancel</button>
+            <button class="btn danger" type="button" id="ccConfirm2">Clear</button>
+          </div>
+        `);
+        document.getElementById('ccCancel2')?.addEventListener('click', closeDialog);
+        document.getElementById('ccConfirm2')?.addEventListener('click', async () => {
+          try {
+            await apiPost(`/api/chats/${encodeURIComponent(activeUsername)}/clear_for_me`, null);
+            closeDialog();
+            toast('Chat cleared');
+            await refreshMessages();
+          } catch (e) {
+            toast('Clear failed', e.message || 'Try again');
+          }
+        });
+      });
+
+      document.getElementById('chatOptDetails')?.addEventListener('click', async () => {
+        try {
+          const d = await loadUserPublic(activeUsername);
+          const about = (d.about || '').trim();
+          const dn = (d.display_name || '').trim();
+          const av = (d.avatar_url || '').trim();
+          const uname = (d.username || activeUsername || '').trim();
+          const aboutText = about || (isSelf ? 'Private notes only you can see.' : 'No about set.');
+
+          openDialog('Chat details', `
+            <div class="detail-hero">
+              <div class="detail-avatar avatar" style="${av ? `background-image:url('${escapeHtml(av)}')` : ''}"></div>
+              <div class="detail-meta">
+                <div class="detail-name">${escapeHtml(uname)}</div>
+                <div class="detail-sub">${escapeHtml(dn || (isSelf ? 'Saved Messages' : 'Contact'))}</div>
+                <div class="detail-badges">
+                  <span class="badge">${isSelf ? 'You' : 'Chat'}</span>
+                  <span class="pill">${about ? 'About set' : 'No about'}</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="detail-card">
+              <div class="detail-sec">Identity</div>
+              <div class="row" style="margin-top:0; align-items:center;">
+                <div style="display:flex; gap:12px; align-items:center; min-width:0;">
+                  <div class="row-ico" aria-hidden="true">@</div>
+                  <div class="left">
+                    <strong>Username</strong>
+                    <span>${escapeHtml(uname)}</span>
+                  </div>
+                </div>
+                <button class="btn" type="button" id="cdCopyUser">Copy</button>
+              </div>
+
+              <div class="row" style="align-items:center;">
+                <div style="display:flex; gap:12px; align-items:center; min-width:0;">
+                  <div class="row-ico" aria-hidden="true">🏷️</div>
+                  <div class="left">
+                    <strong>Display name</strong>
+                    <span>${escapeHtml(dn || '—')}</span>
+                  </div>
+                </div>
+                <button class="btn" type="button" id="cdCopyName" ${dn ? '' : 'disabled'}>Copy</button>
+              </div>
+            </div>
+
+            <div class="detail-card">
+              <div class="detail-sec">About</div>
+              <div class="row" style="margin-top:0; align-items:center;">
+                <div style="display:flex; gap:12px; align-items:center; min-width:0;">
+                  <div class="row-ico" aria-hidden="true">📝</div>
+                  <div class="left">
+                    <strong>Bio</strong>
+                    <span>${isSelf ? 'Only you can see this' : 'Public bio'}</span>
+                  </div>
+                </div>
+                <button class="btn" type="button" id="cdCopyAbout" ${aboutText ? '' : 'disabled'}>Copy</button>
+              </div>
+              <div class="detail-text">${escapeHtml(aboutText)}</div>
+            </div>
+
+            <div class="detail-actions">
+              <button class="btn danger" type="button" id="cdClose">Close chat</button>
+            </div>
+          `);
+
+          setDialogBack(true, openChatOptions);
+
+          document.getElementById('cdCopyUser')?.addEventListener('click', async () => {
+            await copyToClipboard(uname);
+            toast('Copied', 'Username copied');
+          });
+          document.getElementById('cdCopyName')?.addEventListener('click', async () => {
+            await copyToClipboard(dn);
+            toast('Copied', 'Name copied');
+          });
+          document.getElementById('cdCopyAbout')?.addEventListener('click', async () => {
+            await copyToClipboard(aboutText);
+            toast('Copied', 'About copied');
+          });
+
+          document.getElementById('cdClose')?.addEventListener('click', () => {
+            window.location.href = `{{ url_for('chats') }}`;
+          });
+        } catch (e) {
+          toast('Details failed', e.message || 'Try again');
+        }
+      });
+
+      document.getElementById('chatOptSearch')?.addEventListener('click', () => {
+        openDialog('Search in chat', `
+          <div class="row">
+            <div style="display:flex; gap:12px; align-items:center; min-width:0;">
+              <div class="row-ico" aria-hidden="true">⚡</div>
+              <div class="left">
+                <strong>Local search</strong>
+                <span>Search message text and filenames already loaded</span>
+              </div>
+            </div>
+            <span class="badge">Local</span>
+          </div>
+
+          <div class="dlg-searchbar">
+            <span class="sico" aria-hidden="true">🔎</span>
+            <input class="dlg-search" id="chatSearchQ" placeholder="Search messages…" autocomplete="off" />
+            <button class="iconbtn" id="chatSearchClear" type="button" aria-label="Clear search">✕</button>
+          </div>
+
+          <div class="sr-meta" id="chatSearchMeta">Type to search. Press Enter to jump to the first result.</div>
+          <div class="sr-list" id="chatSearchResults"></div>
+
+          <div class="dlg-actions">
+            <button class="btn" type="button" id="chatSearchCancel">Close</button>
+            <button class="btn primary" type="button" id="chatSearchGo">Jump first</button>
+          </div>
+        `);
+
+        const qEl = document.getElementById('chatSearchQ');
+        const metaEl = document.getElementById('chatSearchMeta');
+        const listEl = document.getElementById('chatSearchResults');
+
+        const escapeLocal = (s) => String(s || '').replace(/[&<>"']/g, (c) => ({
+          '&': '&amp;',
+          '<': '&lt;',
+          '>': '&gt;',
+          '"': '&quot;',
+          "'": '&#39;'
+        }[c]));
+
+        function fmtWhen(m) {
+          try {
+            if (!m || !m.created_at) return '';
+            const d = new Date(m.created_at);
+            if (Number.isNaN(d.getTime())) return '';
+            return d.toLocaleString(undefined, { month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+          } catch (_) {
+            return '';
+          }
+        }
+
+        function highlightSnippet(text, qRaw) {
+          const t = String(text || '');
+          const q = String(qRaw || '').trim();
+          if (!q) return escapeLocal(t);
+          const idx = t.toLowerCase().indexOf(q.toLowerCase());
+          if (idx < 0) return escapeLocal(t);
+          const before = escapeLocal(t.slice(0, idx));
+          const hit = escapeLocal(t.slice(idx, idx + q.length));
+          const after = escapeLocal(t.slice(idx + q.length));
+          return `${before}<mark>${hit}</mark>${after}`;
+        }
+
+        function getHits(qLower) {
+          const list = Array.isArray(window.__lastMsgs) ? window.__lastMsgs : [];
+          return list.filter((m) => {
+            if (!m || m.deleted_for_all) return false;
+            const t = String(m.content || '').toLowerCase();
+            const fn = String(m.attachment_name || '').toLowerCase();
+            return t.includes(qLower) || fn.includes(qLower);
+          });
+        }
+
+        function renderResults() {
+          const qRaw = (qEl?.value || '').trim();
+          const qLower = qRaw.toLowerCase();
+          if (listEl) listEl.innerHTML = '';
+
+          const goBtn = document.getElementById('chatSearchGo');
+          if (goBtn) goBtn.disabled = true;
+
+          if (!qLower) {
+            if (metaEl) metaEl.textContent = 'Type to search. Press Enter to jump to the first result.';
+            return;
+          }
+
+          const hits = getHits(qLower);
+          if (!hits.length) {
+            if (metaEl) metaEl.textContent = `No matches for “${qRaw}”.`;
+            return;
+          }
+
+          if (metaEl) metaEl.textContent = `${hits.length} match${hits.length === 1 ? '' : 'es'} found. Tap a result to jump.`;
+          if (goBtn) goBtn.disabled = false;
+
+          const shown = hits.slice(-12).reverse();
+          shown.forEach((m, i) => {
+            if (!listEl) return;
+            const isOut = (m.sender_username || '') === meUsername;
+            const who = escapeLocal(isOut ? 'You' : (m.sender_username || 'Message'));
+            const when = escapeLocal(fmtWhen(m));
+            const base = String(m.content || m.attachment_name || '');
+
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'sr-item';
+            btn.style.animationDelay = `${Math.min(i * 30, 180)}ms`;
+            btn.innerHTML = `
+              <div class="top">
+                <div class="who">${who}</div>
+                <div class="when">${when}</div>
+              </div>
+              <div class="snip">${highlightSnippet(base, qRaw)}</div>
+            `;
+            btn.addEventListener('click', () => {
+              closeDialog();
+              setTimeout(() => flashAndScrollTo(m.id), 120);
+            });
+            listEl.appendChild(btn);
+          });
+        }
+
+        function jumpFirst() {
+          const q = (qEl?.value || '').trim().toLowerCase();
+          if (!q) return;
+          const hits = getHits(q);
+          if (!hits.length) return;
+          closeDialog();
+          flashAndScrollTo(hits[0].id);
+        }
+
+        document.getElementById('chatSearchCancel')?.addEventListener('click', closeDialog);
+        document.getElementById('chatSearchGo')?.addEventListener('click', jumpFirst);
+        document.getElementById('chatSearchClear')?.addEventListener('click', () => {
+          if (!qEl) return;
+          qEl.value = '';
+          renderResults();
+          qEl.focus();
+        });
+
+        qEl?.addEventListener('input', renderResults);
+        qEl?.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter') {
+            ev.preventDefault();
+            jumpFirst();
+          }
+          if (ev.key === 'ArrowDown') {
+            const first = listEl?.querySelector?.('.sr-item');
+            if (first) {
+              ev.preventDefault();
+              first.focus();
+            }
+          }
+        });
+
+        renderResults();
+        setTimeout(() => qEl?.focus(), 120);
+      });
+    }
+
+    chatKebab?.addEventListener('click', () => {
+      if (activeKind === 'group') {
+        if (!activeGroupId) return;
+        openChatKebabMenu(chatKebab);
+        return;
+      }
+      if (!activeUsername || activeKind !== 'user') return;
+      openChatKebabMenu(chatKebab);
+    });
+
+    function openChatKebabMenu(anchorEl) {
+      const isGroup = activeKind === 'group';
+      const title = isGroup ? 'Group' : 'Chat';
+      const items = [];
+
+      if (isGroup) {
+        items.push({
+          id: 'groupOptions',
+          icon: '👥',
+          label: 'Group options',
+          desc: 'Members, invites, polls, exit',
+          tone: 'primary',
+          onClick: openGroupOptions
+        });
+        items.push({
+          id: 'groupWallpaper',
+          icon: '🖼',
+          label: 'Wallpaper',
+          desc: 'Set a unique background',
+          onClick: openWallpaperPicker
+        });
+        items.push({
+          id: 'closeGroup',
+          icon: '↩',
+          label: 'Close chat',
+          desc: 'Return to chats list',
+          onClick: () => { window.location.href = `{{ url_for('chats') }}`; }
+        });
+      } else {
+        items.push({
+          id: 'search',
+          icon: '🔎',
+          label: 'Search in chat',
+          desc: 'Find messages by text',
+          onClick: () => {
+            openChatOptions();
+            // Immediately open the search dialog for a snappy flow.
+            setTimeout(() => document.getElementById('chatOptSearch')?.click(), 0);
+          }
+        });
+        items.push({
+          id: 'details',
+          icon: 'ℹ',
+          label: 'See details',
+          desc: 'Profile and info',
+          onClick: () => {
+            openChatOptions();
+            setTimeout(() => document.getElementById('chatOptDetails')?.click(), 0);
+          }
+        });
+        items.push({
+          id: 'wall',
+          icon: '🖼',
+          label: 'Wallpaper',
+          desc: 'Set a unique background',
+          onClick: openWallpaperPicker
+        });
+        items.push({
+          id: 'clear',
+          icon: '🧹',
+          label: 'Clear chat',
+          desc: 'Hide this conversation for you',
+          tone: 'danger',
+          onClick: () => {
+            openChatOptions();
+            setTimeout(() => document.getElementById('chatOptClear')?.click(), 0);
+          }
+        });
+        items.push({
+          id: 'removeContact',
+          icon: '⛔',
+          label: 'Remove contact',
+          desc: 'Disconnect so you can’t message anymore',
+          tone: 'danger',
+          onClick: () => {
+            if (!activeUsername || activeKind !== 'user') return;
+            openDialog('Remove contact', `
+              <div class="hint">You will be disconnected and can’t message unless you add again.</div>
+              <div class="dlg-actions">
+                <button class="btn" type="button" id="rcCancel2">Cancel</button>
+                <button class="btn danger" type="button" id="rcConfirm2">Remove</button>
+              </div>
+            `);
+            document.getElementById('rcCancel2')?.addEventListener('click', closeDialog);
+            document.getElementById('rcConfirm2')?.addEventListener('click', async () => {
+              try {
+                await apiPost('/api/contacts/remove', { username: activeUsername });
+                closeDialog();
+                toast('Contact removed');
+                window.location.href = `{{ url_for('chats') }}`;
+              } catch (e) {
+                toast('Remove failed', e.message || 'Try again');
+              }
+            });
+          }
+        });
+        items.push({
+          id: 'close',
+          icon: '↩',
+          label: 'Close chat',
+          desc: 'Return to chats list',
+          onClick: () => { window.location.href = `{{ url_for('chats') }}`; }
+        });
+      }
+
+      openPopMenu({
+        anchorEl: anchorEl || chatKebab,
+        title,
+        items,
+        align: 'end',
+        focusBackEl: anchorEl || chatKebab
+      });
+    }
+
+    async function openGroupOptions() {
+      const gid = activeGroupId;
+      if (!gid) return;
+
+      let info = null;
+      let members = [];
+      let polls = [];
+      try {
+        const [infoRes, memRes] = await Promise.all([
+          fetch(`/api/groups/${encodeURIComponent(String(gid))}`),
+          fetch(`/api/groups/${encodeURIComponent(String(gid))}/members`)
+        ]);
+        if (!infoRes.ok || !memRes.ok) {
+          toast('Unable to load group');
+          return;
+        }
+        info = await infoRes.json();
+        members = await memRes.json();
+
+        const pollsRes = await fetch(`/api/groups/${encodeURIComponent(String(gid))}/polls`);
+        if (pollsRes.ok) {
+          polls = await pollsRes.json();
+        }
+      } catch (e) {
+        toast('Unable to load group', e.message || 'Try again');
+        return;
+      }
+
+      const groupName = String(info?.name || 'Group');
+      const memberCount = Array.isArray(members) ? members.length : 0;
+      const openPolls = Array.isArray(polls) ? polls.filter((p) => p && p.status === 'open') : [];
+
+      function renderGroupOptions() {
+        // Build a quick set of member usernames to filter inviteable contacts.
+        const memberSet = new Set(
+          (Array.isArray(members) ? members : [])
+            .map((m) => String(m?.username || '').trim().toLowerCase())
+            .filter(Boolean)
+        );
+
+        const openInviteTargets = new Set(
+          (Array.isArray(openPolls) ? openPolls : [])
+            .filter((p) => String(p?.kind || '') === 'invite')
+            .map((p) => String(p?.target_username || '').trim().toLowerCase())
+            .filter(Boolean)
+        );
+        const openRemoveTargets = new Set(
+          (Array.isArray(openPolls) ? openPolls : [])
+            .filter((p) => String(p?.kind || '') === 'remove')
+            .map((p) => String(p?.target_username || '').trim().toLowerCase())
+            .filter(Boolean)
+        );
+
+        window.__gsInviteFilterText = typeof window.__gsInviteFilterText === 'string' ? window.__gsInviteFilterText : '';
+        const inviteQ = (window.__gsInviteFilterText || '').trim().toLowerCase();
+        const inviteable = (connectedContacts || [])
+          .map((u) => String(u || '').trim())
+          .filter((u) => u && u.toLowerCase() !== String(meUsername || '').toLowerCase() && u.toLowerCase() !== 'nova')
+          .filter((u) => !memberSet.has(u.toLowerCase()))
+          .filter((u) => !inviteQ || u.toLowerCase().includes(inviteQ));
+
+        const inviteRows = inviteable.length
+          ? `<div class="gs-list">
+              ${inviteable.slice(0, 40).map((u, i) => {
+                const uu = escapeHtml(u);
+                const initial = escapeHtml(String(u || 'U').slice(0, 1).toUpperCase());
+                const hasOpenPoll = openInviteTargets.has(String(u || '').toLowerCase());
+                return `
+                  <div class="gs-item" style="animation-delay:${Math.min(i * 22, 220)}ms">
+                    <div class="gs-left">
+                      <div class="gs-av" aria-hidden="true">${initial}</div>
+                      <div class="gs-text">
+                        <strong>${uu}</strong>
+                        <span>${hasOpenPoll ? 'Vote already open — add your vote' : 'Start a vote to invite'}</span>
+                      </div>
+                    </div>
+                    ${hasOpenPoll
+                      ? `<button class="btn mini" type="button" data-scroll-votes="1">Vote</button>`
+                      : `<button class="btn primary" type="button" data-ginvite="${uu}">Invite</button>`}
+                  </div>
+                `;
+              }).join('')}
+            </div>`
+          : `<div class="hint">No inviteable contacts${inviteQ ? ' (matching your search)' : ''}.</div>`;
+
+        const memberRows = Array.isArray(members) && members.length
+          ? `<div class="gs-list">
+              ${members.map((m, i) => {
+                const uname = String(m.username || 'unknown');
+                const u = escapeHtml(uname);
+                const isMe = uname.toLowerCase() === String(meUsername || '').toLowerCase();
+                const initial = escapeHtml(uname.slice(0, 1).toUpperCase());
+                const hasOpenPoll = openRemoveTargets.has(uname.toLowerCase());
+                const kickBtn = isMe
+                  ? `<span class="badge">you</span>`
+                  : (hasOpenPoll
+                      ? `<button class="btn mini" type="button" data-scroll-votes="1">Vote</button>`
+                      : `<button class="btn danger" type="button" data-gkick="${u}">Remove</button>`);
+                return `
+                  <div class="gs-item" style="animation-delay:${Math.min(i * 18, 220)}ms">
+                    <div class="gs-left">
+                      <div class="gs-av" aria-hidden="true">${initial}</div>
+                      <div class="gs-text">
+                        <strong>${u}</strong>
+                        <span>${isMe ? 'member • you' : (hasOpenPoll ? 'member • vote open' : 'member')}</span>
+                      </div>
+                    </div>
+                    ${kickBtn}
+                  </div>
+                `;
+              }).join('')}
+            </div>`
+          : `<div class="hint">No members found.</div>`;
+
+        const decidedPolls = Array.isArray(polls) ? polls.filter((p) => p && p.status && p.status !== 'open') : [];
+        const pollsBlock = (openPolls.length || decidedPolls.length) ? `
+          <div class="dlg-card" id="gsVotesCard">
+            <div class="dlg-sec">Votes</div>
+            <div class="row" style="margin-top:0;">
+              <div style="display:flex; gap:12px; align-items:center; min-width:0;">
+                <div class="row-ico" aria-hidden="true">🗳️</div>
+                <div class="left">
+                  <strong>${openPolls.length ? 'Pending votes' : 'Votes'}</strong>
+                  <span>Majority yes approves • you can change your vote</span>
+                </div>
+              </div>
+              <div style="display:flex; gap:8px; align-items:center;">
+                <span class="badge">${openPolls.length}</span>
+                <button class="iconbtn small" id="gsPollRefresh" type="button" aria-label="Refresh">↻</button>
+              </div>
+            </div>
+
+            ${openPolls.length ? `
+              <div class="gs-list" style="margin-top:10px;">
+                ${openPolls.map((p, i) => {
+                  const kind = String(p.kind || '');
+                  const target = escapeHtml(p.target_username || '');
+                  const isSubject = (kind === 'remove') && (String(p.target_username || '').toLowerCase() === String(meUsername || '').toLowerCase());
+                  const by = escapeHtml(p.created_by_username || 'unknown');
+                  const yes = Math.max(0, Number(p.yes || 0));
+                  const no = Math.max(0, Number(p.no || 0));
+                  const total = Math.max(0, Number(p.total || 0));
+                  const majority = Math.floor(total / 2) + 1;
+                  const votesCast = Math.min(total, yes + no);
+                  const remaining = Math.max(0, total - votesCast);
+                  const needYes = Math.max(0, majority - yes);
+                  const my = String(p.my_vote || '');
+                  const pollId = escapeHtml(String(p.id));
+                  const created = p.created_at ? `${escapeHtml(fmtDay(p.created_at))} ${escapeHtml(fmtTime(p.created_at))}` : '';
+                  const label = (kind === 'remove') ? 'Remove member' : 'Invite member';
+                  const q = (kind === 'remove')
+                    ? `Remove ${target} from this group?`
+                    : `Allow inviting ${target}?`;
+                  const yesPct = total ? Math.round((yes / total) * 100) : 0;
+                  const noPct = total ? Math.round((no / total) * 100) : 0;
+                  const yourPill = isSubject
+                    ? `<span class="pill bad">Subject</span>`
+                    : (my
+                        ? `<span class="pill ${my === 'yes' ? 'ok' : (my === 'no' ? 'bad' : '')}">Your vote: ${escapeHtml(my.toUpperCase())}</span>`
+                        : `<span class="pill">Vote now</span>`);
+                  return `
+                    <div class="gs-item" style="animation-delay:${Math.min(i * 18, 180)}ms">
+                      <div class="gs-left" style="align-items:flex-start;">
+                        <div class="gs-av" aria-hidden="true">${escapeHtml(label.slice(0, 1))}</div>
+                        <div class="gs-text">
+                          <strong>${escapeHtml(label)}</strong>
+                          <span>${escapeHtml(q)} • by ${by}${created ? ` • ${created}` : ''}${isSubject ? ' • you cannot vote on your own removal' : ''}</span>
+                          <div class="poll-mini">
+                            <div class="poll-bar" role="img" aria-label="${yes} yes, ${no} no out of ${total}">
+                              <div class="yes" style="width:${yesPct}%;"></div>
+                              <div class="no" style="width:${noPct}%;"></div>
+                            </div>
+                            <div class="poll-meta">
+                              <span><strong>${yes}</strong> yes</span>
+                              <span><strong>${no}</strong> no</span>
+                              <span>${remaining} left</span>
+                              <span>need ${needYes} yes (${majority}/${total})</span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                      <div class="poll-actions">
+                        ${yourPill}
+                        ${isSubject ? '' : `
+                          <div class="vote-row">
+                            <button class="btn mini ${my === 'yes' ? 'primary' : ''}" type="button" data-poll-vote="yes" data-poll-id="${pollId}">Yes</button>
+                            <button class="btn mini ${my === 'no' ? 'danger' : ''}" type="button" data-poll-vote="no" data-poll-id="${pollId}">No</button>
+                          </div>
+                        `}
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            ` : `<div class="hint" style="border-top:0; margin-top:10px;">No pending votes right now.</div>`}
+
+            ${decidedPolls.length ? `
+              <details class="gs-details">
+                <summary>Recent results <span class="badge">${decidedPolls.length}</span></summary>
+                <div class="gs-list" style="margin-top:10px;">
+                  ${decidedPolls.slice(0, 8).map((p, i) => {
+                    const kind = String(p.kind || '');
+                    const target = escapeHtml(p.target_username || '');
+                    const by = escapeHtml(p.created_by_username || 'unknown');
+                    const yes = Math.max(0, Number(p.yes || 0));
+                    const no = Math.max(0, Number(p.no || 0));
+                    const total = Math.max(0, Number(p.total || 0));
+                    const status = String(p.status || '');
+                    const statusPill = status === 'approved'
+                      ? `<span class="pill ok">Approved</span>`
+                      : (status === 'rejected' ? `<span class="pill bad">Rejected</span>` : `<span class="pill">${escapeHtml(status)}</span>`);
+                    const label = (kind === 'remove') ? 'Remove member' : 'Invite member';
+                    const q = (kind === 'remove')
+                      ? `Remove ${target} from this group?`
+                      : `Invite ${target} to this group?`;
+                    const when = p.decided_at ? `${escapeHtml(fmtDay(p.decided_at))} ${escapeHtml(fmtTime(p.decided_at))}` : '';
+                    return `
+                      <div class="gs-item" style="animation-delay:${Math.min(i * 14, 140)}ms">
+                        <div class="gs-left">
+                          <div class="gs-av" aria-hidden="true">${escapeHtml(label.slice(0, 1))}</div>
+                          <div class="gs-text">
+                            <strong>${escapeHtml(label)}</strong>
+                            <span>${escapeHtml(q)} • by ${by}${when ? ` • ${when}` : ''} • ${yes}Y/${no}N of ${total}</span>
+                          </div>
+                        </div>
+                        ${statusPill}
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              </details>
+            ` : ''}
+          </div>
+        ` : '';
+
+        openDialog('Group options', `
+          <div class="gs-hero">
+            <div class="gs-badge" aria-hidden="true">${escapeHtml(groupName.slice(0, 1).toUpperCase())}</div>
+            <div class="gs-meta">
+              <div class="gs-title">${escapeHtml(groupName)}</div>
+              <div class="gs-sub">Members: ${memberCount} • Group ID ${escapeHtml(String(gid))}</div>
+              <div class="gs-chips">
+                <span class="badge">Group</span>
+                <span class="pill">Polls</span>
+              </div>
+            </div>
+          </div>
+
+          ${pollsBlock}
+
+          <div class="dlg-card">
+            <div class="dlg-sec">Invite</div>
+            <div class="row" style="margin-top:0;">
+              <div style="display:flex; gap:12px; align-items:center; min-width:0;">
+                <div class="row-ico" aria-hidden="true">➕</div>
+                <div class="left">
+                  <strong>Add members</strong>
+                  <span>Starts a Yes/No vote for the group</span>
+                </div>
+              </div>
+              <span class="badge">Vote</span>
+            </div>
+
+            <div class="dlg-searchbar" style="margin-top:10px;">
+              <span class="sico" aria-hidden="true">👤</span>
+              <input class="dlg-search" id="gsInviteFilter" placeholder="Search contacts…" value="${escapeHtml(window.__gsInviteFilterText || '')}" autocomplete="off" />
+              <button class="iconbtn" id="gsInviteClear" type="button" aria-label="Clear">✕</button>
+            </div>
+
+            ${inviteRows}
+          </div>
+
+          <div class="dlg-card">
+            <div class="dlg-sec">Members</div>
+            ${memberRows}
+          </div>
+
+          <div class="dlg-card">
+            <div class="dlg-sec">Danger</div>
+            <div class="row" style="margin-top:0; border-color: rgba(255,79,79,0.22); background: rgba(255,79,79,0.08);">
+              <div style="display:flex; gap:12px; align-items:center; min-width:0;">
+                <div class="row-ico" aria-hidden="true">🚪</div>
+                <div class="left">
+                  <strong>Exit group</strong>
+                  <span>You will lose access to this group chat</span>
+                </div>
+              </div>
+              <button class="btn danger" type="button" id="gLeave">Exit</button>
+            </div>
+            <div class="hint" style="border-top:0; margin-top:8px;">Rename/delete are currently disabled by the server.</div>
+          </div>
+
+          <div class="dlg-actions">
+            <button class="btn" type="button" id="gClose">Done</button>
+          </div>
+        `);
+
+        setDialogBack(true, () => openChatKebabMenu(chatKebab));
+
+        document.getElementById('gClose')?.addEventListener('click', closeDialog);
+
+        document.getElementById('gsPollRefresh')?.addEventListener('click', () => openGroupOptions());
+
+        dlgBody.querySelectorAll('[data-scroll-votes]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            try {
+              document.getElementById('gsVotesCard')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            } catch {
+              // ignore
+            }
+          });
+        });
+
+        const gsInviteFilterEl = document.getElementById('gsInviteFilter');
+        gsInviteFilterEl?.addEventListener('input', () => {
+          window.__gsInviteFilterText = String(gsInviteFilterEl.value || '');
+          renderGroupOptions();
+        });
+        document.getElementById('gsInviteClear')?.addEventListener('click', () => {
+          window.__gsInviteFilterText = '';
+          renderGroupOptions();
+        });
+        try {
+          if (gsInviteFilterEl) {
+            gsInviteFilterEl.focus();
+            const v = gsInviteFilterEl.value;
+            gsInviteFilterEl.setSelectionRange(v.length, v.length);
+          }
+        } catch {
+          // ignore
+        }
+
+        document.getElementById('gLeave')?.addEventListener('click', async () => {
+          try {
+            await apiPost(`/api/groups/${encodeURIComponent(String(gid))}/leave`);
+            toast('Exited group');
+            window.location.href = `{{ url_for('chats') }}`;
+          } catch (e) {
+            toast('Leave failed', e.message || 'Try again');
+          }
+        });
+
+        dlgBody.querySelectorAll('[data-gkick]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const username = btn.getAttribute('data-gkick');
+            if (!username) return;
+            try {
+              await apiPost(`/api/groups/${encodeURIComponent(String(gid))}/members/remove`, { username });
+              toast('Vote started', 'Members will decide');
+              openGroupOptions();
+            } catch (e) {
+              toast('Remove failed', e.message || 'Try again');
+            }
+          });
+        });
+
+        dlgBody.querySelectorAll('[data-ginvite]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const username = btn.getAttribute('data-ginvite');
+            if (!username) return;
+            try {
+              const r = await apiPost(`/api/groups/${encodeURIComponent(String(gid))}/invite`, { username });
+              if (String(r?.status || '').includes('poll')) {
+                toast('Vote started', 'Members will decide');
+              } else if (String(r?.status || '') === 'pending') {
+                toast('Invite sent');
+              } else {
+                toast('Request sent');
+              }
+              openGroupOptions();
+              await loadInboxCount();
+            } catch (e) {
+              toast('Invite failed', e.message || 'Try again');
+            }
+          });
+        });
+
+        dlgBody.querySelectorAll('[data-poll-vote]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const pollId = btn.getAttribute('data-poll-id');
+            const vote = btn.getAttribute('data-poll-vote');
+            if (!pollId || !vote) return;
+            try {
+              const r = await apiPost(`/api/groups/polls/${encodeURIComponent(String(pollId))}/vote`, { vote });
+              const decided = !!r?.result?.decided;
+              if (decided) {
+                toast('Vote finished', String(r?.result?.status || 'done'));
+              } else {
+                toast('Vote recorded');
+              }
+              openGroupOptions();
+              await refreshMessages();
+              await loadInboxCount();
+            } catch (e) {
+              toast('Vote failed', e.message || 'Try again');
+            }
+          });
+        });
+      }
+
+      renderGroupOptions();
+    }
+
+    async function sendMessage(content) {
+      const url = (activeKind === 'group')
+        ? `/api/groups/${encodeURIComponent(String(activeGroupId))}/messages`
+        : `/api/messages/${encodeURIComponent(activeUsername)}`;
+
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content, reply_to_id: replyToId || null })
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || 'Failed to send');
+      }
+    }
+
+    async function sendAttachment(file, caption) {
+      if (activeKind === 'group') {
+        throw new Error('attachments_not_supported_for_groups');
+      }
+      const fd = new FormData();
+      fd.append('file', file);
+      if (caption) fd.append('caption', caption);
+      if (replyToId) fd.append('reply_to_id', String(replyToId));
+
+      const res = await fetch(`/api/messages/${encodeURIComponent(activeUsername)}/attachment`, {
+        method: 'POST',
+        body: fd
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || 'Failed to send');
+      }
+    }
+
+    let selectedFile = null;
+    let replyToId = null;
+    let replyToObj = null;
+
+    function setReplyTo(m) {
+      replyToObj = m || null;
+      replyToId = replyToObj ? replyToObj.id : null;
+      if (!replyChip || !replyTitle || !replySnippet) return;
+      if (!replyToObj) {
+        replyChip.classList.add('hidden');
+        replyTitle.textContent = 'Reply';
+        replySnippet.textContent = '';
+        return;
+      }
+      replyTitle.textContent = `Reply to ${(replyToObj.sender_username || 'unknown')}`;
+      const s = (replyToObj.content || '').trim();
+      replySnippet.textContent = s ? s.slice(0, 120) : (replyToObj.attachment_url ? 'Attachment' : 'Message');
+      replyChip.classList.remove('hidden');
+    }
+    function setSelectedFile(f) {
+      selectedFile = f || null;
+      if (!attachChip || !attachName) return;
+      if (!selectedFile) {
+        attachChip.classList.add('hidden');
+        attachName.textContent = '';
+        if (attachInput) attachInput.value = '';
+        return;
+      }
+      const size = selectedFile.size ? ` (${fmtBytes(selectedFile.size)})` : '';
+      attachName.textContent = `${selectedFile.name}${size}`;
+      attachChip.classList.remove('hidden');
+    }
+
+    if (attachBtn && attachInput) {
+      attachBtn.addEventListener('click', () => attachInput.click());
+      attachInput.addEventListener('change', () => {
+        const f = attachInput.files && attachInput.files[0] ? attachInput.files[0] : null;
+        if (!f) return;
+        if (f.size > 10 * 1024 * 1024) {
+          toast('File too large', 'Max 10MB');
+          setSelectedFile(null);
+          return;
+        }
+        setSelectedFile(f);
+      });
+    }
+
+    attachClear?.addEventListener('click', () => setSelectedFile(null));
+    replyClear?.addEventListener('click', () => setReplyTo(null));
+
+    const EMOJIS = [
+      '😀','😁','😂','🤣','😊','😍','😘','😎','🥳','😅','😢','😡',
+      '👍','👎','🙏','👏','💪','🔥','✨','💯','✅','❌','🎉','❤️',
+      '📎','📷','🎵','📍','🧠','💡','⌛','🌙','🌟','🍀','⚡','🚀'
+    ];
+
+    function toggleEmojiPanel(force) {
+      if (!emojiPanel) return;
+      const shouldShow = (typeof force === 'boolean') ? force : emojiPanel.classList.contains('hidden');
+      if (shouldShow) emojiPanel.classList.remove('hidden');
+      else emojiPanel.classList.add('hidden');
+    }
+
+    if (emojiPanel) {
+      emojiPanel.innerHTML = '';
+      const grid = document.createElement('div');
+      grid.className = 'emoji-grid';
+      for (const e of EMOJIS) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'emoji-item';
+        b.textContent = e;
+        b.addEventListener('click', () => {
+          insertAtCursor(messageInput, e);
+          toggleEmojiPanel(false);
+        });
+        grid.appendChild(b);
+      }
+      emojiPanel.appendChild(grid);
+    }
+
+    emojiBtn?.addEventListener('click', () => {
+      if (activeKind === 'group') {
+        if (!activeGroupId) return;
+      } else {
+        if (!activeUsername) return;
+      }
+      toggleEmojiPanel();
+    });
+
+    document.addEventListener('click', (e) => {
+      if (!emojiPanel || emojiPanel.classList.contains('hidden')) return;
+      const t = e.target;
+      if (t === emojiBtn || emojiPanel.contains(t)) return;
+      toggleEmojiPanel(false);
+    });
+
+    composer.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (activeKind === 'group') {
+        if (!activeGroupId) return;
+      } else {
+        if (!activeUsername) return;
+      }
+      const content = (messageInput.value || '').trim();
+      if (!content && !selectedFile) return;
+
+      const btn = composer.querySelector('button.send');
+      if (btn) {
+        btn.disabled = true;
+        btn.style.opacity = '0.75';
+        btn.style.cursor = 'not-allowed';
+      }
+
+      try {
+        if (selectedFile) {
+          await sendAttachment(selectedFile, content);
+          setSelectedFile(null);
+          messageInput.value = '';
+          setReplyTo(null);
+        } else {
+          messageInput.value = '';
+          await sendMessage(content);
+          setReplyTo(null);
+        }
+        await refreshMessages();
+      } catch (err) {
+        toast('Send failed', err.message || 'Try again');
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.style.opacity = '';
+          btn.style.cursor = '';
+        }
+      }
+    });
+
+    // Client-side search filter
+    if (search) {
+      search.addEventListener('input', () => {
+        const q = search.value.trim().toLowerCase();
+        const items = chatList.querySelectorAll('.chat');
+        items.forEach((it) => {
+          const name = (it.dataset.username || it.dataset.search || '').toLowerCase();
+          it.style.display = name.includes(q) ? '' : 'none';
+        });
+      });
+    }
+
+    function isRequestsDialogOpen() {
+      return !!document.getElementById('closeReq') && !!document.getElementById('reqChatSection');
+    }
+
+    function applyRequestCounts(inbox, sent, gInbox, gSent) {
+      const inboxCount = Array.isArray(inbox) ? inbox.length : 0;
+      const sentCount = Array.isArray(sent) ? sent.length : 0;
+      const gInboxCount = Array.isArray(gInbox) ? gInbox.length : 0;
+      const gSentCount = Array.isArray(gSent) ? gSent.length : 0;
+      const total = inboxCount + sentCount + gInboxCount + gSentCount;
+      const chatTotal = inboxCount + sentCount;
+      const groupTotal = gInboxCount + gSentCount;
+
+      window.__reqCounts = {
+        inboxCount,
+        sentCount,
+        gInboxCount,
+        gSentCount,
+        total,
+        chatTotal,
+        groupTotal,
+      };
+
+      if (requestsBtn) requestsBtn.textContent = total > 0 ? `Requests (${total})` : 'Requests';
+      if (menuBtn) {
+        menuBtn.dataset.count = String(total || 0);
+        menuBtn.setAttribute('aria-label', total > 0 ? `Menu (${total})` : 'Menu');
+      }
+
+      return `${inboxCount}:${sentCount}:${gInboxCount}:${gSentCount}`;
+    }
+
+    async function fetchRequestBuckets() {
+      const [inboxRes, sentRes, gInboxRes, gSentRes] = await Promise.all([
+        fetch('/api/contacts/inbox'),
+        fetch('/api/contacts/sent'),
+        fetch('/api/groups/invites/inbox'),
+        fetch('/api/groups/invites/sent')
+      ]);
+      if (!inboxRes.ok || !sentRes.ok || !gInboxRes.ok || !gSentRes.ok) {
+        throw new Error('Unable to load requests');
+      }
+
+      const [inbox, sent, gInbox, gSent] = await Promise.all([
+        inboxRes.json(),
+        sentRes.json(),
+        gInboxRes.json(),
+        gSentRes.json(),
+      ]);
+
+      return { inbox, sent, gInbox, gSent };
+    }
+
+    let requestsDialogRefreshInFlight = false;
+
+    async function loadInboxCount(options = {}) {
+      const refreshDialog = options && options.refreshDialog !== false;
+      try {
+        const previousHash = window.__reqCountsHash || '';
+        const { inbox, sent, gInbox, gSent } = await fetchRequestBuckets();
+        const nextHash = applyRequestCounts(inbox, sent, gInbox, gSent);
+        window.__reqCountsHash = nextHash;
+
+        if (
+          refreshDialog &&
+          previousHash &&
+          previousHash !== nextHash &&
+          isRequestsDialogOpen() &&
+          !requestsDialogRefreshInFlight
+        ) {
+          requestsDialogRefreshInFlight = true;
+          try {
+            await openRequestsDialog(window.__reqActiveTab || 'chat');
+          } finally {
+            requestsDialogRefreshInFlight = false;
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    async function openRequestsDialog(preferredTab = null) {
+      const chosenTab = (preferredTab === 'group' || preferredTab === 'chat') ? preferredTab : null;
+      const { inbox, sent, gInbox, gSent } = await fetchRequestBuckets();
+      window.__reqCountsHash = applyRequestCounts(inbox, sent, gInbox, gSent);
+
+      const chatTotal = (Array.isArray(inbox) ? inbox.length : 0) + (Array.isArray(sent) ? sent.length : 0);
+      const groupTotal = (Array.isArray(gInbox) ? gInbox.length : 0) + (Array.isArray(gSent) ? gSent.length : 0);
+
+      const inboxRows = Array.isArray(inbox) && inbox.length
+        ? inbox.map((r) => {
+            const u = escapeHtml(r.from_username || 'unknown');
+            return `
+              <div class="row">
+                <div class="left">
+                  <strong>${u}</strong>
+                  <span>Wants to message you</span>
+                </div>
+                <div class="req-actions">
+                  <button class="btn primary" type="button" data-accept="${u}">Accept</button>
+                  <button class="btn mini danger" type="button" data-reject="${u}">Reject</button>
+                </div>
+              </div>
+            `;
+          }).join('')
+        : `<div class="hint">No incoming requests.</div>`;
+
+      const sentRows = Array.isArray(sent) && sent.length
+        ? sent.map((r) => {
+            const u = escapeHtml(r.to_username || 'unknown');
+            return `
+              <div class="row">
+                <div class="left">
+                  <strong>${u}</strong>
+                  <span>Request sent • Waiting for acceptance</span>
+                </div>
+                <div style="display:flex; gap: 8px; align-items:center;">
+                  <span class="badge">Pending</span>
+                  <button class="btn danger" type="button" data-withdraw="${u}">Withdraw</button>
+                </div>
+              </div>
+            `;
+          }).join('')
+        : `<div class="hint">No sent requests.</div>`;
+
+      const gInboxRows = Array.isArray(gInbox) && gInbox.length
+        ? gInbox.map((r) => {
+            const from = escapeHtml(r.from_username || 'unknown');
+            const gname = escapeHtml(r.group_name || 'Group');
+            const iid = escapeHtml(String(r.invite_id || ''));
+            return `
+              <div class="row">
+                <div class="left">
+                  <strong>${gname}</strong>
+                  <span>Invited by ${from}</span>
+                </div>
+                <button class="btn primary" type="button" data-gaccept="${iid}">Join</button>
+              </div>
+            `;
+          }).join('')
+        : `<div class="hint">No group invites.</div>`;
+
+      const gSentRows = Array.isArray(gSent) && gSent.length
+        ? gSent.map((r) => {
+            const to = escapeHtml(r.to_username || 'unknown');
+            const gname = escapeHtml(r.group_name || 'Group');
+            const iid = escapeHtml(String(r.invite_id || ''));
+            return `
+              <div class="row">
+                <div class="left">
+                  <strong>${gname}</strong>
+                  <span>Invite sent to ${to}</span>
+                </div>
+                <div style="display:flex; gap: 8px; align-items:center;">
+                  <span class="badge">Pending</span>
+                  <button class="btn danger" type="button" data-gwithdraw="${iid}">Withdraw</button>
+                </div>
+              </div>
+            `;
+          }).join('')
+        : `<div class="hint">No sent group invites.</div>`;
+
+      openDialog('Requests', `
+        <div class="row" style="gap: 10px; align-items:center;">
+          <button class="pill primary" type="button" id="reqTabChat">Chat requests (${chatTotal})</button>
+          <button class="pill" type="button" id="reqTabGroup">Group requests (${groupTotal})</button>
+          <span style="flex:1"></span>
+        </div>
+
+        <div id="reqChatSection">
+        <div class="row">
+          <div class="left">
+            <strong>Incoming</strong>
+            <span>People who want to chat with you</span>
+          </div>
+          <span class="badge">${Array.isArray(inbox) ? inbox.length : 0}</span>
+        </div>
+        ${inboxRows}
+
+        <div style="height: 10px"></div>
+
+        <div class="row">
+          <div class="left">
+            <strong>Sent</strong>
+            <span>Requests you sent (pending)</span>
+          </div>
+          <span class="badge">${Array.isArray(sent) ? sent.length : 0}</span>
+        </div>
+        ${sentRows}
+
+        </div>
+
+        <div id="reqGroupSection" class="hidden">
+          <div class="row">
+            <div class="left">
+              <strong>Invites</strong>
+              <span>Groups inviting you to join</span>
+            </div>
+            <span class="badge">${Array.isArray(gInbox) ? gInbox.length : 0}</span>
+          </div>
+          ${gInboxRows}
+
+          <div style="height: 10px"></div>
+
+          <div class="row">
+            <div class="left">
+              <strong>Sent</strong>
+              <span>Group invites you sent (pending)</span>
+            </div>
+            <span class="badge">${Array.isArray(gSent) ? gSent.length : 0}</span>
+          </div>
+          ${gSentRows}
+        </div>
+
+        <div class="dlg-actions">
+          <button class="btn" type="button" id="closeReq">Done</button>
+        </div>
+      `);
+
+      document.getElementById('closeReq')?.addEventListener('click', closeDialog);
+
+      const tabChat = document.getElementById('reqTabChat');
+      const tabGroup = document.getElementById('reqTabGroup');
+      const secChat = document.getElementById('reqChatSection');
+      const secGroup = document.getElementById('reqGroupSection');
+
+      function showReqTab(which) {
+        const w = String(which || 'chat');
+        const isChat = w === 'chat';
+        window.__reqActiveTab = isChat ? 'chat' : 'group';
+        secChat?.classList.toggle('hidden', !isChat);
+        secGroup?.classList.toggle('hidden', isChat);
+        tabChat?.classList.toggle('primary', isChat);
+        tabGroup?.classList.toggle('primary', !isChat);
+      }
+      tabChat?.addEventListener('click', () => showReqTab('chat'));
+      tabGroup?.addEventListener('click', () => showReqTab('group'));
+      showReqTab(chosenTab || window.__reqActiveTab || (groupTotal > 0 && chatTotal === 0 ? 'group' : 'chat'));
+
+      dlgBody.querySelectorAll('[data-accept]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const username = btn.getAttribute('data-accept');
+          if (!username) return;
+          try {
+            await acceptContact(username);
+            toast('Contact accepted', 'Reloading contacts…');
+            window.location.reload();
+          } catch (e) {
+            toast('Accept failed', e.message || 'Try again');
+          }
+        });
+      });
+
+      dlgBody.querySelectorAll('[data-reject]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const username = btn.getAttribute('data-reject');
+          if (!username) return;
+          try {
+            await rejectContact(username);
+            toast('Request rejected', username);
+            await loadInboxCount({ refreshDialog: false });
+            window.location.reload();
+          } catch (e) {
+            toast('Reject failed', e.message || 'Try again');
+          }
+        });
+      });
+
+      dlgBody.querySelectorAll('[data-withdraw]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const username = btn.getAttribute('data-withdraw');
+          if (!username) return;
+          try {
+            await withdrawContactRequest(username);
+            toast('Request withdrawn', username);
+            await loadInboxCount({ refreshDialog: false });
+            window.location.reload();
+          } catch (e) {
+            toast('Withdraw failed', e.message || 'Try again');
+          }
+        });
+      });
+
+      dlgBody.querySelectorAll('[data-gaccept]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const inviteId = btn.getAttribute('data-gaccept');
+          if (!inviteId) return;
+          try {
+            await apiPost('/api/groups/invites/accept', { invite_id: inviteId });
+            toast('Joined group', 'Success');
+            await loadInboxCount({ refreshDialog: false });
+            window.location.reload();
+          } catch (e) {
+            toast('Join failed', e.message || 'Try again');
+          }
+        });
+      });
+
+      dlgBody.querySelectorAll('[data-gwithdraw]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const inviteId = btn.getAttribute('data-gwithdraw');
+          if (!inviteId) return;
+          try {
+            await apiPost('/api/groups/invites/withdraw', { invite_id: inviteId });
+            toast('Invite withdrawn');
+            await loadInboxCount({ refreshDialog: false });
+            window.location.reload();
+          } catch (e) {
+            toast('Withdraw failed', e.message || 'Try again');
+          }
+        });
+      });
+    }
+
+    function openMainMenu(anchorEl) {
+      const counts = window.__reqCounts || { chatTotal: 0, groupTotal: 0, total: 0 };
+      const chatTotal = Number(counts.chatTotal || 0);
+      const groupTotal = Number(counts.groupTotal || 0);
+      const total = Number(counts.total || 0);
+
+      function openChatManagement() {
+        if (!activeUsername || activeKind !== 'user') return;
+        openDialog('Chat management', `
+          <div class="row">
+            <div class="left">
+              <strong>Clear chat (for me)</strong>
+              <span>Hides the entire conversation for you</span>
+            </div>
+            <button class="btn danger" type="button" id="chatClear">Clear</button>
+          </div>
+
+          <div class="row">
+            <div class="left">
+              <strong>Clear all chats (for me)</strong>
+              <span>Hides all your conversations on this account</span>
+            </div>
+            <button class="btn danger" type="button" id="chatClearAll">Clear all</button>
+          </div>
+
+          <div class="row">
+            <div class="left">
+              <strong>Remove contact</strong>
+              <span>Disconnect so you can’t message anymore</span>
+            </div>
+            <button class="btn danger" type="button" id="chatRemove">Remove</button>
+          </div>
+
+          <div class="dlg-actions">
+            <button class="btn" type="button" id="chatMgmtClose">Done</button>
+          </div>
+        `);
+
+        document.getElementById('chatMgmtClose')?.addEventListener('click', closeDialog);
+
+        document.getElementById('chatClear')?.addEventListener('click', () => {
+          openDialog('Clear chat', `
+            <div class="hint">This hides the chat only for you (delete-for-me).</div>
+            <div class="dlg-actions">
+              <button class="btn" type="button" id="ccCancel">Cancel</button>
+              <button class="btn danger" type="button" id="ccConfirm">Clear</button>
+            </div>
+          `);
+          document.getElementById('ccCancel')?.addEventListener('click', closeDialog);
+          document.getElementById('ccConfirm')?.addEventListener('click', async () => {
+            try {
+              await apiPost(`/api/chats/${encodeURIComponent(activeUsername)}/clear_for_me`, null);
+              closeDialog();
+              toast('Chat cleared');
+              await refreshMessages();
+            } catch (e) {
+              toast('Clear failed', e.message || 'Try again');
+            }
+          });
+        });
+
+        document.getElementById('chatClearAll')?.addEventListener('click', () => {
+          openDialog('Clear all chats', `
+            <div class="hint">This hides ALL chats only for you. This cannot be undone.</div>
+            <div class="dlg-actions">
+              <button class="btn" type="button" id="caCancel">Cancel</button>
+              <button class="btn danger" type="button" id="caConfirm">Clear all</button>
+            </div>
+          `);
+          document.getElementById('caCancel')?.addEventListener('click', closeDialog);
+          document.getElementById('caConfirm')?.addEventListener('click', async () => {
+            try {
+              await apiPost('/api/chats/clear_all_for_me', null);
+              closeDialog();
+              toast('All chats cleared');
+              window.location.href = `{{ url_for('chats') }}`;
+            } catch (e) {
+              toast('Clear failed', e.message || 'Try again');
+            }
+          });
+        });
+
+        document.getElementById('chatRemove')?.addEventListener('click', () => {
+          openDialog('Remove contact', `
+            <div class="hint">You will be disconnected and can’t message unless you add again.</div>
+            <div class="dlg-actions">
+              <button class="btn" type="button" id="rcCancel">Cancel</button>
+              <button class="btn danger" type="button" id="rcConfirm">Remove</button>
+            </div>
+          `);
+          document.getElementById('rcCancel')?.addEventListener('click', closeDialog);
+          document.getElementById('rcConfirm')?.addEventListener('click', async () => {
+            try {
+              await apiPost('/api/contacts/remove', { username: activeUsername });
+              closeDialog();
+              toast('Contact removed');
+              window.location.href = `{{ url_for('chats') }}`;
+            } catch (e) {
+              toast('Remove failed', e.message || 'Try again');
+            }
+          });
+        });
+      }
+
+      const items = [
+        {
+          type: 'note',
+          label: 'Quick menu',
+          desc: total > 0 ? 'You have pending requests.' : 'All caught up — explore actions below.',
+          chips: [
+            `Chat ${chatTotal || 0}`,
+            `Groups ${groupTotal || 0}`,
+          ]
+        },
+        { type: 'sep' },
+        {
+          id: 'reqChat',
+          icon: '💬',
+          label: 'Chat requests',
+          desc: 'Incoming and sent requests',
+          short: String(chatTotal || 0),
+          tone: (chatTotal > 0) ? 'primary' : '',
+          onClick: () => {
+            window.__reqPreferredTab = 'chat';
+            requestsBtn?.click();
+          }
+        },
+        {
+          id: 'reqGroup',
+          icon: '👥',
+          label: 'Group invites',
+          desc: 'Group requests and invites',
+          short: String(groupTotal || 0),
+          tone: (groupTotal > 0) ? 'primary' : '',
+          onClick: () => {
+            window.__reqPreferredTab = 'group';
+            requestsBtn?.click();
+          }
+        },
+      ];
+
+      if (activeUsername && activeKind === 'user') {
+        items.push({ type: 'sep' });
+        items.push({
+          id: 'chatMgmt',
+          icon: '🧰',
+          label: 'Chat management',
+          desc: 'Clear chat or remove contact',
+          onClick: openChatManagement,
+        });
+      }
+
+      items.push({ type: 'sep' });
+      items.push(
+        {
+          id: 'settings',
+          icon: '⚙',
+          label: 'Settings',
+          desc: 'Profile, account, and privacy',
+          onClick: () => settingsBtn?.click(),
+        },
+        {
+          id: 'support',
+          icon: '❓',
+          label: 'Support & FAQ',
+          desc: 'Get help and report issues',
+          onClick: () => { window.location.href = `{{ url_for('support') }}`; },
+        },
+        {
+          id: 'logout',
+          icon: '🚪',
+          label: 'Logout',
+          desc: 'Sign out of this device',
+          tone: 'danger',
+          onClick: () => { window.location.href = `{{ url_for('logout') }}`; },
+        },
+      );
+
+      const anchor = anchorEl || menuBtn;
+      const align = (anchor === menuBtn) ? 'start' : 'end';
+      openPopMenu({
+        anchorEl: anchor,
+        title: 'Menu',
+        items,
+        align,
+        focusBackEl: anchor
+      });
+    }
+
+    if (menuBtn) {
+      menuBtn.addEventListener('click', () => {
+        openMainMenu(menuBtn);
+      });
+    }
+
+
+    async function requestContact(username) {
+      const res = await fetch('/api/contacts/request', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username })
+      });
+      if (res.ok) return await res.json();
+      const data = await res.json().catch(() => ({}));
+      const msg = data.error || 'Request failed';
+      throw new Error(msg);
+    }
+
+    async function acceptContact(username) {
+      const res = await fetch('/api/contacts/accept', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username })
+      });
+      if (res.ok) return await res.json();
+      const data = await res.json().catch(() => ({}));
+      const msg = data.error || 'Accept failed';
+      throw new Error(msg);
+    }
+
+    async function rejectContact(username) {
+      const res = await fetch('/api/contacts/reject', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username })
+      });
+      if (res.ok) return await res.json();
+      const data = await res.json().catch(() => ({}));
+      const msg = data.error || 'Reject failed';
+      throw new Error(msg);
+    }
+
+    async function withdrawContactRequest(username) {
+      const res = await fetch('/api/contacts/withdraw', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username })
+      });
+      if (res.ok) return await res.json();
+      const data = await res.json().catch(() => ({}));
+      const msg = data.error || 'Withdraw failed';
+      throw new Error(msg);
+    }
+
+    if (newChatBtn) {
+      newChatBtn.addEventListener('click', async () => {
+        openDialog('New chat', `
+          <div class="row">
+            <div class="left">
+              <strong>Add by username</strong>
+              <span>They must accept before messaging</span>
+            </div>
+          </div>
+          <input class="dlg-input" id="addUsername" placeholder="Enter username" />
+          <div class="dlg-actions">
+            <button class="btn" type="button" id="cancelAdd">Cancel</button>
+            <button class="btn primary with-spin" type="button" id="sendAdd">
+              <span class="btn-spin" aria-hidden="true"></span>
+              <span class="btn-txt">Send request</span>
+            </button>
+          </div>
+        `);
+
+        const addUsername = document.getElementById('addUsername');
+        const cancelAdd = document.getElementById('cancelAdd');
+        const sendAdd = document.getElementById('sendAdd');
+        addUsername?.focus();
+
+        function setAddLoading(loading) {
+          try {
+            const on = !!loading;
+            sendAdd?.classList.toggle('is-loading', on);
+            if (sendAdd) sendAdd.disabled = on;
+            if (cancelAdd) cancelAdd.disabled = on;
+            const t = sendAdd?.querySelector?.('.btn-txt');
+            if (t) t.textContent = on ? 'Sending…' : 'Send request';
+          } catch {
+            // ignore
+          }
+        }
+
+        cancelAdd?.addEventListener('click', closeDialog);
+
+        // Enter to send
+        addUsername?.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            sendAdd?.click();
+          }
+        });
+
+        sendAdd?.addEventListener('click', async () => {
+          const username = (addUsername?.value || '').trim();
+          if (!username) {
+            toast('Missing username', 'Type a username first');
+            return;
+          }
+
+          setAddLoading(true);
+          try {
+            const r = await requestContact(username);
+            if (r.status === 'accepted') {
+              closeDialog();
+              toast('Already a contact', 'Opening chat');
+              window.location.href = `{{ url_for('chats') }}?to=${encodeURIComponent(username)}`;
+              return;
+            }
+            closeDialog();
+            toast('Request sent', 'They need to accept');
+            await loadInboxCount();
+          } catch (e) {
+            closeDialog();
+            const em = String(e?.message || '').trim();
+            if (em.includes('incoming_request_pending')) {
+              toast('They requested you', 'Open Requests to accept');
+              await loadInboxCount();
+              return;
+            }
+
+            if (em.includes('user_not_found')) {
+              toast('User not found', 'Check the username (you can type @name too)');
+              return;
+            }
+            if (em.includes('cannot_add_self')) {
+              toast('Not allowed', 'You cannot add yourself');
+              return;
+            }
+            if (em.includes('not_authenticated')) {
+              toast('Sign in required', 'Please log in again and retry');
+              return;
+            }
+            toast('Request failed', em || 'Try again');
+          } finally {
+            // If the dialog stayed open (e.g., validation/edge case), restore buttons.
+            setAddLoading(false);
+          }
+        });
+      });
+    }
+
+    async function _fetchGroupSentInvites(groupId) {
+      const res = await fetch('/api/groups/invites/sent');
+      if (!res.ok) throw new Error('Unable to load group invites');
+      const rows = await res.json();
+      const list = Array.isArray(rows) ? rows : [];
+      const mapByUser = new Map();
+      for (const r of list) {
+        if (!r) continue;
+        if (String(r.group_id) !== String(groupId)) continue;
+        const uname = String(r.to_username || '').trim();
+        const iid = r.invite_id;
+        if (uname && iid != null) mapByUser.set(uname.toLowerCase(), String(iid));
+      }
+      return mapByUser;
+    }
+
+    function _upsertGroupInSidebar(groupId, groupName) {
+      try {
+        if (!chatList) return;
+        const gid = String(groupId);
+        const name = String(groupName || 'Group').trim() || 'Group';
+        const existing = chatList.querySelector(`a.group-chat[data-group-id="${CSS.escape(gid)}"]`);
+        if (existing) return;
+
+        // Ensure Groups heading exists.
+        let groupsHint = chatList.querySelector('[data-groups-hint="1"]');
+        if (!groupsHint) {
+          groupsHint = document.createElement('div');
+          groupsHint.className = 'hint';
+          groupsHint.style.paddingTop = '10px';
+          groupsHint.textContent = 'Groups';
+          groupsHint.setAttribute('data-groups-hint', '1');
+          chatList.appendChild(groupsHint);
+        }
+
+        const a = document.createElement('a');
+        a.className = 'chat group-chat';
+        a.setAttribute('href', `{{ url_for('chats') }}?g=${encodeURIComponent(gid)}`);
+        a.dataset.groupId = gid;
+        a.dataset.search = name;
+
+        const avatar = document.createElement('div');
+        avatar.className = 'avatar';
+        avatar.setAttribute('aria-hidden', 'true');
+        avatar.style.width = '38px';
+        avatar.style.height = '38px';
+        avatar.style.display = 'flex';
+        avatar.style.alignItems = 'center';
+        avatar.style.justifyContent = 'center';
+        avatar.style.fontWeight = '800';
+        avatar.style.background = 'rgba(255,255,255,0.08)';
+        avatar.textContent = name.slice(0, 1).toUpperCase();
+
+        const meta = document.createElement('div');
+        meta.className = 'meta';
+        meta.innerHTML = `
+          <strong>
+            <span style="min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(name)}</span>
+            <span class="badge">Group</span>
+          </strong>
+          <p>Tap to open group chat</p>
+        `;
+
+        a.appendChild(avatar);
+        a.appendChild(meta);
+        chatList.appendChild(a);
+      } catch {
+        // ignore
+      }
+    }
+
+    function _renderCreateGroupInviteList(groupId, groupName, sentInviteMap) {
+      window.__cgFilterText = typeof window.__cgFilterText === 'string' ? window.__cgFilterText : '';
+      const filterQ = (window.__cgFilterText || '').trim().toLowerCase();
+
+      const contacts = (connectedContacts || [])
+        .map((u) => String(u || '').trim())
+        .filter((u) => u && u.toLowerCase() !== String(meUsername || '').toLowerCase() && u.toLowerCase() !== 'nova')
+        .filter((u) => !filterQ || u.toLowerCase().includes(filterQ));
+
+      const rows = contacts.length
+        ? `<div class="cg-list">
+            ${contacts.map((u, i) => {
+              const key = u.toLowerCase();
+              const inviteId = sentInviteMap?.get?.(key) || '';
+              const action = inviteId
+                ? `<button class="btn danger" type="button" data-cg-withdraw="${escapeHtml(inviteId)}" data-cg-user="${escapeHtml(u)}">Withdraw</button>`
+                : `<button class="btn primary" type="button" data-cg-invite="${escapeHtml(u)}">Invite</button>`;
+              const initial = escapeHtml(u.slice(0, 1).toUpperCase());
+              return `
+                <div class="cg-item" style="animation-delay:${Math.min(i * 24, 220)}ms">
+                  <div class="cg-left">
+                    <div class="cg-av" aria-hidden="true">${initial}</div>
+                    <div class="cg-text">
+                      <strong>${escapeHtml(u)}</strong>
+                      <span>Invite to ${escapeHtml(groupName)}</span>
+                    </div>
+                  </div>
+                  ${action}
+                </div>
+              `;
+            }).join('')}
+          </div>`
+        : `<div class="hint">No connected contacts yet. Add contacts first, then create a group.</div>`;
+
+      openDialog('Create group', `
+        <div class="cg-hero">
+          <div class="cg-badge" aria-hidden="true">${escapeHtml(String(groupName || 'G').slice(0, 1).toUpperCase())}</div>
+          <div class="cg-meta">
+            <div class="cg-title">${escapeHtml(groupName)}</div>
+            <div class="cg-sub">Invite contacts to join • ID ${escapeHtml(String(groupId))}</div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:4px;">
+              <span class="badge">Invites</span>
+              <span class="pill">Local list</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="dlg-searchbar" style="margin-top:10px;">
+          <span class="sico" aria-hidden="true">👤</span>
+          <input class="dlg-search" id="cgFilter" placeholder="Search contacts…" value="${escapeHtml(window.__cgFilterText || '')}" autocomplete="off" />
+          <button class="iconbtn" id="cgFilterClear" type="button" aria-label="Clear">✕</button>
+        </div>
+
+        ${rows}
+
+        <div class="dlg-actions">
+          <button class="btn" type="button" id="cgClose">Done</button>
+        </div>
+      `);
+
+      setDialogBack(true, _renderCreateGroupNameStep);
+
+      document.getElementById('cgClose')?.addEventListener('click', closeDialog);
+
+      document.getElementById('cgFilterClear')?.addEventListener('click', () => {
+        window.__cgFilterText = '';
+        _renderCreateGroupInviteList(groupId, groupName, sentInviteMap);
+      });
+
+      const filterEl = document.getElementById('cgFilter');
+      filterEl?.addEventListener('input', () => {
+        window.__cgFilterText = String(filterEl.value || '');
+        _renderCreateGroupInviteList(groupId, groupName, sentInviteMap);
+      });
+      // keep caret at end after rerender
+      try {
+        if (filterEl) {
+          filterEl.focus();
+          const v = filterEl.value;
+          filterEl.setSelectionRange(v.length, v.length);
+        }
+      } catch {
+        // ignore
+      }
+
+      // Invite (+)
+      dlgBody.querySelectorAll('[data-cg-invite]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const username = btn.getAttribute('data-cg-invite');
+          if (!username) return;
+          try {
+            const token = window.__cgCreationTokens ? (window.__cgCreationTokens[String(groupId)] || '') : '';
+            await apiPost(`/api/groups/${encodeURIComponent(String(groupId))}/invite`, { username, creation_token: token });
+            toast('Request sent');
+            const nextMap = await _fetchGroupSentInvites(groupId);
+            _renderCreateGroupInviteList(groupId, groupName, nextMap);
+          } catch (e) {
+            toast('Invite failed', e.message || 'Try again');
+          }
+        });
+      });
+
+      // Withdraw
+      dlgBody.querySelectorAll('[data-cg-withdraw]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const inviteId = btn.getAttribute('data-cg-withdraw');
+          if (!inviteId) return;
+          try {
+            await apiPost('/api/groups/invites/withdraw', { invite_id: inviteId });
+            toast('Invite withdrawn');
+            const nextMap = await _fetchGroupSentInvites(groupId);
+            _renderCreateGroupInviteList(groupId, groupName, nextMap);
+          } catch (e) {
+            toast('Withdraw failed', e.message || 'Try again');
+          }
+        });
+      });
+    }
+
+    function _renderCreateGroupNameStep() {
+      openDialog('Create group', `
+        <div class="cg-hero">
+          <div class="cg-badge" id="cgBadge" aria-hidden="true">G</div>
+          <div class="cg-meta">
+            <div class="cg-title">Create a new group</div>
+            <div class="cg-sub">Name it first, then invite contacts</div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:4px;">
+              <span class="badge">Step 1</span>
+              <span class="pill">Name</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="dlg-card">
+          <div class="dlg-sec">Group name</div>
+          <div class="dlg-searchbar" style="margin-top:0;">
+            <span class="sico" aria-hidden="true">🏷️</span>
+            <input class="dlg-search" id="cgName" placeholder="e.g., Friends" maxlength="40" autocomplete="off" />
+            <button class="iconbtn" id="cgNameClear" type="button" aria-label="Clear">✕</button>
+          </div>
+          <div class="hint" style="border-top:0; margin-top:8px;">Tip: keep it short — you can invite contacts in the next step.</div>
+        </div>
+
+        <div class="dlg-actions">
+          <button class="btn" type="button" id="cgCancel">Cancel</button>
+          <button class="btn primary" type="button" id="cgCreate">Create</button>
+        </div>
+      `);
+
+      const nameEl = document.getElementById('cgName');
+      nameEl?.focus();
+
+      const badgeEl = document.getElementById('cgBadge');
+      const nameClear = document.getElementById('cgNameClear');
+      nameEl?.addEventListener('input', () => {
+        const v = String(nameEl.value || '').trim();
+        if (badgeEl) badgeEl.textContent = (v ? v.slice(0, 1) : 'G').toUpperCase();
+      });
+      nameClear?.addEventListener('click', () => {
+        if (!nameEl) return;
+        nameEl.value = '';
+        if (badgeEl) badgeEl.textContent = 'G';
+        nameEl.focus();
+      });
+
+      document.getElementById('cgCancel')?.addEventListener('click', closeDialog);
+      document.getElementById('cgCreate')?.addEventListener('click', async () => {
+        const name = (nameEl?.value || '').trim();
+        if (!name) {
+          toast('Missing group name', 'Type a name first');
+          return;
+        }
+        try {
+          const r = await apiPost('/api/groups/create', { name, members: [] });
+          const gid = r.group_id;
+          const gname = r.name || name;
+          const ctok = String(r.creation_token || '');
+          window.__cgCreationTokens = window.__cgCreationTokens || {};
+          window.__cgCreationTokens[String(gid)] = ctok;
+          _upsertGroupInSidebar(gid, gname);
+          const sentMap = await _fetchGroupSentInvites(gid);
+          _renderCreateGroupInviteList(gid, gname, sentMap);
+        } catch (e) {
+          toast('Create failed', e.message || 'Try again');
+        }
+      });
+    }
+
+    if (createGroupBtn) {
+      createGroupBtn.addEventListener('click', () => {
+        _renderCreateGroupNameStep();
+      });
+    }
+
+    if (requestsBtn) {
+      requestsBtn.addEventListener('click', async () => {
+        const preferredTab = (window.__reqPreferredTab === 'group' || window.__reqPreferredTab === 'chat') ? window.__reqPreferredTab : null;
+        window.__reqPreferredTab = null;
+        try {
+          await openRequestsDialog(preferredTab);
+        } catch (e) {
+          toast('Unable to load requests', e.message || 'Try again');
+        }
+      });
+    }
+
+    if (settingsBtn) {
+      settingsBtn.addEventListener('click', async () => {
+        const currentTheme = (document.documentElement.getAttribute('data-theme') || getPreferredTheme());
+        const themeLabel = currentTheme === 'light' ? 'Light' : 'Dark';
+        async function apiJson(url, payload) {
+          const res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload || {})
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error(data.error || 'Request failed');
+          }
+          return data;
+        }
+
+        function mountSettingsMain() {
+          setDialogBack(false, null);
+
+          document.getElementById('themeToggle')?.addEventListener('click', () => {
+            toggleTheme();
+            const t = (document.documentElement.getAttribute('data-theme') || getPreferredTheme());
+            const tl = t === 'light' ? 'Light' : 'Dark';
+            const row = document.getElementById('themeToggle')?.closest('.row');
+            const span = row?.querySelector('.left span');
+            if (span) span.textContent = `Theme: ${tl}`;
+            const pill = document.getElementById('settingsThemePill');
+            if (pill) pill.textContent = `Theme: ${tl}`;
+          });
+
+          document.getElementById('copyUsername')?.addEventListener('click', async () => {
+            try {
+              if (navigator.clipboard && navigator.clipboard.writeText) {
+                await navigator.clipboard.writeText(meUsername);
+              } else {
+                const tmp = document.createElement('input');
+                tmp.value = meUsername;
+                document.body.appendChild(tmp);
+                tmp.select();
+                document.execCommand('copy');
+                tmp.remove();
+              }
+              toast('Copied', meUsername);
+            } catch {
+              toast('Copy failed', 'Select and copy manually');
+            }
+          });
+
+          document.getElementById('openAccount')?.addEventListener('click', async () => {
+            try {
+              await openAccountSection();
+            } catch (e) {
+              toast('Account unavailable', e.message || 'Try again');
+            }
+          });
+
+          document.getElementById('openProfile')?.addEventListener('click', async () => {
+            try {
+              await openProfileSection();
+            } catch (e) {
+              toast('Profile unavailable', e.message || 'Try again');
+            }
+          });
+        }
+
+        function openSettingsMain() {
+          const t = (document.documentElement.getAttribute('data-theme') || getPreferredTheme());
+          const tl = t === 'light' ? 'Light' : 'Dark';
+          openDialog('Settings', `
+            <div class="detail-hero">
+              <div class="detail-avatar avatar" style="${meAvatarUrl ? `background-image:url('${escapeHtml(meAvatarUrl)}')` : ''}"></div>
+              <div class="detail-meta">
+                <div class="detail-name">${escapeHtml(meUsername)}</div>
+                <div class="detail-sub">Signed in • Manage your account</div>
+                <div class="detail-badges">
+                  <span class="badge">Account</span>
+                  <span class="pill" id="settingsThemePill">Theme: ${tl}</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="dlg-card">
+              <div class="dlg-sec">Quick</div>
+              <div class="row" style="margin-top:0;">
+                <div style="display:flex; gap:12px; align-items:center; min-width:0;">
+                  <div class="row-ico" aria-hidden="true">🎨</div>
+                  <div class="left">
+                    <strong>Appearance</strong>
+                    <span>Theme: ${tl}</span>
+                  </div>
+                </div>
+                <button class="btn" type="button" id="themeToggle">Toggle</button>
+              </div>
+
+              <div class="row">
+                <div style="display:flex; gap:12px; align-items:center; min-width:0;">
+                  <div class="row-ico" aria-hidden="true">📎</div>
+                  <div class="left">
+                    <strong>Copy username</strong>
+                    <span>Share it so friends can add you</span>
+                  </div>
+                </div>
+                <button class="btn" type="button" id="copyUsername">Copy</button>
+              </div>
+            </div>
+
+            <div class="dlg-card">
+              <div class="dlg-sec">Manage</div>
+              <div class="row" style="margin-top:0;">
+                <div style="display:flex; gap:12px; align-items:center; min-width:0;">
+                  <div class="row-ico" aria-hidden="true">🔐</div>
+                  <div class="left">
+                    <strong>Your account</strong>
+                    <span>Email, password, and account actions</span>
+                  </div>
+                </div>
+                <button class="btn" type="button" id="openAccount">Open</button>
+              </div>
+
+              <div class="row">
+                <div style="display:flex; gap:12px; align-items:center; min-width:0;">
+                  <div class="row-ico" aria-hidden="true">🧑‍🎤</div>
+                  <div class="left">
+                    <strong>Edit profile</strong>
+                    <span>Display name, about, and photo</span>
+                  </div>
+                </div>
+                <button class="btn" type="button" id="openProfile">Open</button>
+              </div>
+            </div>
+
+            <div class="dlg-card">
+              <div class="dlg-sec">Danger</div>
+              <div class="row" style="margin-top:0; border-color: rgba(255,79,79,0.22); background: rgba(255,79,79,0.08);">
+                <div style="display:flex; gap:12px; align-items:center; min-width:0;">
+                  <div class="row-ico" aria-hidden="true">🚪</div>
+                  <div class="left">
+                    <strong>Logout</strong>
+                    <span>Sign out of this device</span>
+                  </div>
+                </div>
+                <a class="btn danger" href="{{ url_for('logout') }}">Logout</a>
+              </div>
+            </div>
+          `);
+
+          mountSettingsMain();
+        }
+
+        openSettingsMain();
+
+        async function openAccountSection() {
+          const meRes = await fetch('/api/account/me');
+          const meData = await meRes.json().catch(() => ({}));
+          if (!meRes.ok) throw new Error(meData.error || 'Unable to load account');
+
+          openDialog('Your account', `
+            <div class="dlg-card">
+              <div class="dlg-sec">Identity</div>
+              <div class="row" style="margin-top:0;">
+                <div style="display:flex; gap:12px; align-items:center; min-width:0;">
+                  <div class="row-ico" aria-hidden="true">@</div>
+                  <div class="left">
+                    <strong>Username</strong>
+                    <span>${escapeHtml(meData.username || meUsername)}</span>
+                  </div>
+                </div>
+                <span class="badge">Fixed</span>
+              </div>
+
+              <div class="row">
+                <div style="display:flex; gap:12px; align-items:center; min-width:0;">
+                  <div class="row-ico" aria-hidden="true">📧</div>
+                  <div class="left">
+                    <strong>Email</strong>
+                    <span id="currentEmail">${escapeHtml(meData.email || '')}</span>
+                  </div>
+                </div>
+                <span class="badge">Private</span>
+              </div>
+            </div>
+
+            <div class="dlg-card">
+              <div class="dlg-sec">Update email</div>
+              <div class="dlg-searchbar" style="margin-top:0;">
+                <span class="sico" aria-hidden="true">📧</span>
+                <input class="dlg-search" id="newEmail" placeholder="new@example.com" autocomplete="off" />
+                <button class="iconbtn" type="button" id="clearNewEmail" aria-label="Clear">✕</button>
+              </div>
+              <div class="dlg-actions">
+                <button class="btn" type="button" id="saveEmail">Save email</button>
+              </div>
+            </div>
+
+            <div class="dlg-card">
+              <div class="dlg-sec">Change username</div>
+              <div class="row" style="margin-top:0; border-color: rgba(255,165,0,0.22); background: rgba(255,165,0,0.08);">
+                <div style="display:flex; gap:12px; align-items:center; min-width:0;">
+                  <div class="row-ico" aria-hidden="true">👤</div>
+                  <div class="left">
+                    <strong>Update username</strong>
+                    <span>Your contacts will be deleted</span>
+                  </div>
+                </div>
+                <span class="badge">Warning</span>
+              </div>
+              <input class="dlg-input" id="newUsername" type="text" placeholder="New username" maxlength="15" minlength="3" />
+              <input class="dlg-input" id="usernameConfirmPwd" type="password" placeholder="Current password to confirm" />
+              <div class="dlg-actions">
+                <button class="btn" type="button" id="changeUsername">Change username</button>
+              </div>
+            </div>
+
+            <div class="dlg-card">
+              <div class="dlg-sec">Password</div>
+              <input class="dlg-input" id="curPwd" type="password" placeholder="Current password" />
+              <input class="dlg-input" id="newPwd" type="password" placeholder="New password" />
+              <input class="dlg-input" id="newPwd2" type="password" placeholder="Confirm new password" />
+              <div class="dlg-actions">
+                <button class="btn" type="button" id="savePwd">Update password</button>
+              </div>
+            </div>
+
+            <div class="dlg-card">
+              <div class="dlg-sec">Danger zone</div>
+              <div class="row" style="margin-top:0; border-color: rgba(255,79,79,0.22); background: rgba(255,79,79,0.08);">
+                <div style="display:flex; gap:12px; align-items:center; min-width:0;">
+                  <div class="row-ico" aria-hidden="true">🗑</div>
+                  <div class="left">
+                    <strong>Delete account</strong>
+                    <span>Deletes your messages and contacts</span>
+                  </div>
+                </div>
+                <span class="badge">Danger</span>
+              </div>
+              <input class="dlg-input" id="delPwd" type="password" placeholder="Current password to confirm" />
+              <div class="dlg-actions">
+                <button class="btn danger" type="button" id="deleteAccount">Delete</button>
+              </div>
+            </div>
+          `);
+
+          setDialogBack(true, openSettingsMain);
+
+          document.getElementById('clearNewEmail')?.addEventListener('click', () => {
+            const el = document.getElementById('newEmail');
+            if (!el) return;
+            el.value = '';
+            el.focus();
+          });
+
+          document.getElementById('saveEmail')?.addEventListener('click', async () => {
+            const email = (document.getElementById('newEmail')?.value || '').trim();
+            if (!email) return toast('Missing email', 'Type an email first');
+            try {
+              const r = await apiJson('/api/account/email', { email });
+              document.getElementById('currentEmail').textContent = r.email || email;
+              toast('Email updated');
+            } catch (e) {
+              toast('Email update failed', e.message || 'Try again');
+            }
+          });
+
+          document.getElementById('changeUsername')?.addEventListener('click', async () => {
+            const new_username = (document.getElementById('newUsername')?.value || '').trim();
+            const current_password = (document.getElementById('usernameConfirmPwd')?.value || '').trim();
+            
+            if (!new_username) return toast('Missing username', 'Enter a new username');
+            if (!current_password) return toast('Missing password', 'Enter your password to confirm');
+            
+            if (new_username.length < 3 || new_username.length > 15) {
+              return toast('Invalid username', 'Username must be 3-15 characters');
+            }
+            if (!/^[a-zA-Z0-9_]+$/.test(new_username)) {
+              return toast('Invalid username', 'Only letters, numbers, and underscores allowed');
+            }
+
+            try {
+              // Verify password and username availability
+              await apiJson('/api/account/username', { new_username, current_password });
+              
+              // Get contacts list
+              const contactsRes = await apiJson('/api/contacts/list');
+              const contacts = contactsRes.contacts || [];
+
+              // Get groups list
+              const groupsRes = await apiJson('/api/groups');
+              const groups = Array.isArray(groupsRes) ? groupsRes : (groupsRes.groups || []);
+              
+              // Open contact reselection modal
+              openContactReselectionModal(new_username, current_password, contacts, groups);
+            } catch (e) {
+              toast('Verification failed', e.message || 'Try again');
+            }
+          });
+
+          document.getElementById('savePwd')?.addEventListener('click', async () => {
+            const current_password = (document.getElementById('curPwd')?.value || '').trim();
+            const new_password = (document.getElementById('newPwd')?.value || '').trim();
+            const confirm_password = (document.getElementById('newPwd2')?.value || '').trim();
+            if (!current_password || !new_password || !confirm_password) {
+              return toast('Missing fields', 'Fill all password fields');
+            }
+            try {
+              await apiJson('/api/account/password', { current_password, new_password, confirm_password });
+              toast('Password updated');
+              document.getElementById('curPwd').value = '';
+              document.getElementById('newPwd').value = '';
+              document.getElementById('newPwd2').value = '';
+            } catch (e) {
+              toast('Password update failed', e.message || 'Try again');
+            }
+          });
+
+          document.getElementById('deleteAccount')?.addEventListener('click', async () => {
+            const current_password = (document.getElementById('delPwd')?.value || '').trim();
+            if (!current_password) return toast('Confirm required', 'Enter your password');
+            const ok = window.confirm('Delete your account permanently? This cannot be undone.');
+            if (!ok) return;
+            try {
+              const r = await apiJson('/api/account/delete', { current_password });
+              toast('Account deleted');
+              window.location.href = r.redirect || '/';
+            } catch (e) {
+              toast('Delete failed', e.message || 'Try again');
+            }
+          });
+        }
+
+        async function openProfileSection() {
+          const res = await fetch('/api/account/profile');
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || 'Unable to load profile');
+
+          const display_name = (data.display_name || '').trim();
+          const about = (data.about || '').trim();
+
+          const avatarUrl = (data.avatar_url || '').trim();
+
+          openDialog('Edit profile', `
+            <div class="dlg-card">
+              <div class="dlg-sec">Profile photo</div>
+              <div class="avatar-row">
+                <div class="avatar preview" id="avatarPreview" style="${avatarUrl ? `background-image: url('${escapeHtml(avatarUrl)}');` : ''}"></div>
+                <div style="min-width:0; display:grid; gap:8px;">
+                  <input class="dlg-input" id="avatarFile" type="file" accept="image/png,image/jpeg,image/webp" />
+                  <div style="display:flex; gap:10px; flex-wrap:wrap; justify-content:flex-end;">
+                    <button class="btn primary" type="button" id="uploadAvatar">Upload</button>
+                    <button class="btn danger" type="button" id="removeAvatar">Remove</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="dlg-card">
+              <div class="dlg-sec">Identity</div>
+              <div class="row" style="margin-top:0;">
+                <div style="display:flex; gap:12px; align-items:center; min-width:0;">
+                  <div class="row-ico" aria-hidden="true">🏷️</div>
+                  <div class="left">
+                    <strong>Display name</strong>
+                    <span>This is what people see</span>
+                  </div>
+                </div>
+                <span class="badge">40</span>
+              </div>
+              <input class="dlg-input" id="dispName" maxlength="40" placeholder="Your name" value="${escapeHtml(display_name || meUsername)}" />
+
+              <div class="row">
+                <div style="display:flex; gap:12px; align-items:center; min-width:0;">
+                  <div class="row-ico" aria-hidden="true">📝</div>
+                  <div class="left">
+                    <strong>About</strong>
+                    <span>Short status (optional)</span>
+                  </div>
+                </div>
+                <span class="badge">140</span>
+              </div>
+              <input class="dlg-input" id="about" maxlength="140" placeholder="Hey there! I’m using LinkUp." value="${escapeHtml(about)}" />
+
+              <div class="dlg-actions">
+                <button class="btn primary" type="button" id="saveProfile">Save</button>
+              </div>
+            </div>
+          `);
+
+          setDialogBack(true, openSettingsMain);
+
+          const avatarPreview = document.getElementById('avatarPreview');
+          const avatarFile = document.getElementById('avatarFile');
+          document.getElementById('uploadAvatar')?.addEventListener('click', async () => {
+            const f = avatarFile?.files?.[0];
+            if (!f) return toast('Pick a photo', 'Choose a file first');
+            const fd = new FormData();
+            fd.append('avatar', f);
+            try {
+              const res2 = await fetch('/api/account/avatar', { method: 'POST', body: fd });
+              const r = await res2.json().catch(() => ({}));
+              if (!res2.ok) throw new Error(r.error || 'Upload failed');
+              const u = (r.avatar_url || '').trim();
+              setAvatarBg(avatarPreview, u);
+              setAvatarBg(meAvatarEl, u);
+              toast('Photo updated');
+            } catch (e) {
+              toast('Upload failed', e.message || 'Try again');
+            }
+          });
+
+          document.getElementById('removeAvatar')?.addEventListener('click', async () => {
+            try {
+              await apiJson('/api/account/avatar/delete', {});
+              setAvatarBg(avatarPreview, '');
+              setAvatarBg(meAvatarEl, '');
+              toast('Photo removed');
+            } catch (e) {
+              toast('Remove failed', e.message || 'Try again');
+            }
+          });
+
+          document.getElementById('saveProfile')?.addEventListener('click', async () => {
+            const newDisplay = (document.getElementById('dispName')?.value || '').trim();
+            const newAbout = (document.getElementById('about')?.value || '').trim();
+            if (!newDisplay) {
+              toast('Missing name', 'Display name is required');
+              return;
+            }
+            try {
+              const r = await apiJson('/api/account/profile', {
+                display_name: newDisplay,
+                about: newAbout,
+              });
+              toast('Profile updated');
+              if (meTitleEl) meTitleEl.textContent = r.display_name || newDisplay;
+              if (meSubEl) meSubEl.textContent = (r.about || newAbout) ? (r.about || newAbout) : `@${meUsername}`;
+              closeDialog();
+            } catch (e) {
+              toast('Profile update failed', e.message || 'Try again');
+            }
+          });
+        }
+
+      });
+    }
+
+    // Initial load + poll
+    applyWallpaperForActiveChat();
+    refreshMessages();
+    setInterval(refreshMessages, 1200);
+    loadInboxCount();
+    setInterval(() => {
+      loadInboxCount();
+    }, 1800);
+
+    function refreshLiveState() {
+      refreshMessages();
+      loadInboxCount();
+      if (novaOpen) refreshNovaMessages();
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        refreshLiveState();
+      }
+    });
+
+    window.addEventListener('focus', () => {
+      refreshLiveState();
+    });
+
+    // On mobile, open sidebar by default if no chat is active
+    if (!activeUsername && isMobile()) openSidebar();
+  </script>
+</body>
+</html>

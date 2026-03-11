@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>LinkUp Secure Chat</title>
+    <meta name="description" content="Temporary secure chat workspace for LinkUp Secure." />
+    <meta name="theme-color" content="#06131a" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="LinkUp Secure" />
+    <link rel="manifest" href="{{ url_for('linkup_secure.secure_manifest') }}" />
+    <link rel="icon" href="{{ url_for('static', filename='linkup_logo.svg') }}" type="image/svg+xml" />
+    <link rel="stylesheet" href="{{ url_for('linkup_secure.static', filename='secure.css') }}" />
+</head>
+<body>
+    <div class="qw-shell" data-token="{{ token }}">
+        <section class="qw-chat-card" aria-label="Temporary secure chat">
+            <header class="qw-header">
+                <div>
+                    <div class="qw-chat-name" id="chatName">Secure Chat</div>
+                    <div class="qw-user-line" id="userLine">Preparing temporary session…</div>
+                </div>
+                <button class="qw-terminate-btn" id="terminateBtn" type="button">Terminate</button>
+            </header>
+
+            <div class="qw-status-banner" id="statusBanner">Temporary connection is loading.</div>
+
+            <div class="qw-messages" id="messagesArea"></div>
+
+            <div class="qw-empty-state" id="emptyState">
+                <div class="brand-mark link-page-mark" aria-hidden="true"></div>
+                <strong id="emptyTitle">Waiting</strong>
+                <p id="emptyText">This secure chat is waiting for the second participant.</p>
+            </div>
+
+            <footer class="qw-input-area">
+                <div class="qw-file-stack">
+                    <input type="file" id="fileInput" hidden>
+                    <button class="qw-file-btn" id="fileBtn" type="button" aria-label="Attach file">+</button>
+                    <div class="qw-file-pill" id="filePill" hidden>
+                        <span id="fileLabel"></span>
+                        <button class="qw-file-remove" id="fileRemove" type="button" aria-label="Remove attachment">x</button>
+                    </div>
+                </div>
+                <textarea class="qw-message-input" id="messageInput" placeholder="Type a message..." rows="1"></textarea>
+                <button class="qw-send-btn" id="sendBtn" type="button">Send</button>
+            </footer>
+        </section>
+
+        <div class="qw-request-popup" id="requestPopup" hidden>
+            <div class="qw-request-title">Join request</div>
+            <div class="qw-request-copy" id="requestCopy"></div>
+            <div class="qw-request-actions">
+                <button class="ghost-link" id="rejectBtn" type="button">Reject</button>
+                <button class="primary-link" id="acceptBtn" type="button">Accept</button>
+            </div>
+        </div>
+    </div>
+
+    <script defer src="{{ url_for('static', filename='pwa-register.js') }}"></script>
+
+    <script>
+        (() => {
+            const shell = document.querySelector('.qw-shell');
+            const token = shell?.dataset.token || '';
+            const chatName = document.getElementById('chatName');
+            const userLine = document.getElementById('userLine');
+            const statusBanner = document.getElementById('statusBanner');
+            const messagesArea = document.getElementById('messagesArea');
+            const emptyState = document.getElementById('emptyState');
+            const emptyTitle = document.getElementById('emptyTitle');
+            const emptyText = document.getElementById('emptyText');
+            const messageInput = document.getElementById('messageInput');
+            const sendBtn = document.getElementById('sendBtn');
+            const terminateBtn = document.getElementById('terminateBtn');
+            const requestPopup = document.getElementById('requestPopup');
+            const requestCopy = document.getElementById('requestCopy');
+            const acceptBtn = document.getElementById('acceptBtn');
+            const rejectBtn = document.getElementById('rejectBtn');
+            const fileInput = document.getElementById('fileInput');
+            const fileBtn = document.getElementById('fileBtn');
+            const filePill = document.getElementById('filePill');
+            const fileLabel = document.getElementById('fileLabel');
+            const fileRemove = document.getElementById('fileRemove');
+            const backUrl = "{{ url_for('linkup_secure.link') }}";
+
+            let sessionState = null;
+            let lastMessageId = 0;
+            let pollHandle = null;
+            let selectedAttachment = null;
+            let redirectHandle = null;
+
+            function escapeText(value) {
+                return String(value ?? '');
+            }
+
+            function formatBytes(size) {
+                const value = Number(size) || 0;
+                if (value < 1024) {
+                    return `${value} B`;
+                }
+                if (value < 1024 * 1024) {
+                    return `${(value / 1024).toFixed(1)} KB`;
+                }
+                return `${(value / (1024 * 1024)).toFixed(1)} MB`;
+            }
+
+            function setSelectedAttachment(attachment) {
+                selectedAttachment = attachment;
+                if (!attachment) {
+                    filePill.hidden = true;
+                    fileLabel.textContent = '';
+                    fileInput.value = '';
+                    return;
+                }
+                filePill.hidden = false;
+                fileLabel.textContent = `${attachment.name} • ${formatBytes(attachment.size)}`;
+            }
+
+            function attachmentUrl(attachment) {
+                return `data:${attachment.mime};base64,${attachment.data}`;
+            }
+
+            function renderAttachment(container, attachment) {
+                if (!attachment || !attachment.data) {
+                    return;
+                }
+
+                if (attachment.kind === 'image') {
+                    const img = document.createElement('img');
+                    img.className = 'qw-attachment-image';
+                    img.src = attachmentUrl(attachment);
+                    img.alt = attachment.name || 'Image attachment';
+                    container.appendChild(img);
+                }
+
+                const meta = document.createElement('a');
+                meta.className = 'qw-attachment-link';
+                meta.href = attachmentUrl(attachment);
+                meta.download = attachment.name || 'attachment';
+                meta.target = '_blank';
+                meta.rel = 'noopener noreferrer';
+                meta.textContent = `${attachment.name} • ${formatBytes(attachment.size)}`;
+                container.appendChild(meta);
+            }
+
+            function setInputEnabled(enabled) {
+                messageInput.disabled = !enabled;
+                sendBtn.disabled = !enabled;
+                fileBtn.disabled = !enabled;
+                if (!enabled) {
+                    messageInput.value = '';
+                    setSelectedAttachment(null);
+                }
+            }
+
+            function setBanner(text) {
+                statusBanner.textContent = text;
+            }
+
+            function scheduleRedirect() {
+                if (redirectHandle) {
+                    return;
+                }
+                redirectHandle = window.setTimeout(() => {
+                    window.location.href = backUrl;
+                }, 900);
+            }
+
+            function appendMessages(messages) {
+                if (!Array.isArray(messages) || messages.length === 0) {
+                    return;
+                }
+                emptyState.hidden = true;
+                messages.forEach((item) => {
+                    lastMessageId = Math.max(lastMessageId, Number(item.id) || 0);
+                    const row = document.createElement('div');
+                    row.className = `qw-message ${item.own ? 'own' : 'peer'}`;
+                    const bubble = document.createElement('div');
+                    bubble.className = 'qw-bubble';
+
+                    const author = document.createElement('div');
+                    author.className = 'qw-bubble-author';
+                    author.textContent = escapeText(item.sender_id);
+                    bubble.appendChild(author);
+
+                    if (item.content) {
+                        const body = document.createElement('div');
+                        body.textContent = escapeText(item.content);
+                        bubble.appendChild(body);
+                    }
+
+                    if (item.attachment) {
+                        renderAttachment(bubble, item.attachment);
+                    }
+
+                    row.appendChild(bubble);
+                    messagesArea.appendChild(row);
+                });
+                messagesArea.scrollTop = messagesArea.scrollHeight;
+            }
+
+            function renderState(data) {
+                sessionState = data;
+                chatName.textContent = data.chat_name || 'Secure Chat';
+                userLine.textContent = data.user_id ? `${data.user_id}${data.peer_id ? ` • connected with ${data.peer_id}` : ''}` : 'Temporary secure chat';
+                appendMessages(data.messages || []);
+
+                requestPopup.hidden = true;
+
+                if (data.status === 'connected') {
+                    emptyState.hidden = messagesArea.children.length > 0;
+                    emptyTitle.textContent = 'Connected';
+                    emptyText.textContent = 'Temporary secure connection is active.';
+                    setBanner(data.protected ? 'Password-protected secure chat is active.' : 'Temporary secure chat is active.');
+                    setInputEnabled(true);
+                } else if (data.status === 'waiting') {
+                    emptyState.hidden = false;
+                    emptyTitle.textContent = 'Waiting';
+                    emptyText.textContent = 'Waiting for another person to join this chat.';
+                    setBanner('Waiting for the second participant.');
+                    setInputEnabled(false);
+                    if (data.join_request && data.join_request.user_id) {
+                        requestCopy.textContent = `${data.join_request.user_id} wants to join this secure chat.`;
+                        requestPopup.hidden = false;
+                    }
+                } else if (data.status === 'pending') {
+                    emptyState.hidden = false;
+                    emptyTitle.textContent = 'Pending approval';
+                    emptyText.textContent = 'Waiting for the host to accept or reject your request.';
+                    setBanner('Join request sent.');
+                    setInputEnabled(false);
+                } else if (data.status === 'rejected') {
+                    emptyState.hidden = false;
+                    emptyTitle.textContent = 'Rejected';
+                    emptyText.textContent = 'Your request to join this chat was rejected.';
+                    setBanner('Join request rejected.');
+                    setInputEnabled(false);
+                } else if (data.status === 'terminated') {
+                    emptyState.hidden = false;
+                    emptyTitle.textContent = 'Terminated';
+                    emptyText.textContent = 'The temporary connection was terminated and all session data was removed.';
+                    setBanner('Temporary secure chat terminated. Returning to Link workspace...');
+                    setInputEnabled(false);
+                    if (pollHandle) {
+                        window.clearInterval(pollHandle);
+                    }
+                    scheduleRedirect();
+                }
+            }
+
+            async function loadState() {
+                if (!token) {
+                    setBanner('Missing session token.');
+                    setInputEnabled(false);
+                    return;
+                }
+
+                const resp = await fetch(`{{ url_for('linkup_secure.api_chat_session', token='TOKEN') }}`.replace('TOKEN', encodeURIComponent(token)) + `?after_id=${lastMessageId}`);
+                const data = await resp.json();
+                if (!resp.ok && data.error === 'session_not_found') {
+                    renderState({ status: 'terminated', chat_name: 'Secure Chat', user_id: '', messages: [] });
+                    return;
+                }
+                renderState(data);
+            }
+
+            async function postJson(url, payload = {}) {
+                const resp = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload),
+                });
+                return { resp, data: await resp.json() };
+            }
+
+            function readFileAsAttachment(file) {
+                return new Promise((resolve, reject) => {
+                    const reader = new FileReader();
+                    reader.onload = () => {
+                        const result = String(reader.result || '');
+                        const marker = 'base64,';
+                        const idx = result.indexOf(marker);
+                        if (idx === -1) {
+                            reject(new Error('invalid_file'));
+                            return;
+                        }
+                        resolve({
+                            name: file.name,
+                            mime: file.type || 'application/octet-stream',
+                            data: result.slice(idx + marker.length),
+                            size: file.size,
+                            kind: (file.type || '').startsWith('image/') ? 'image' : 'file',
+                        });
+                    };
+                    reader.onerror = () => reject(new Error('invalid_file'));
+                    reader.readAsDataURL(file);
+                });
+            }
+
+            sendBtn.addEventListener('click', async () => {
+                const content = messageInput.value.trim();
+                if ((!content && !selectedAttachment) || !sessionState || sessionState.status !== 'connected') {
+                    return;
+                }
+
+                const { resp, data } = await postJson(`{{ url_for('linkup_secure.api_chat_message', token='TOKEN') }}`.replace('TOKEN', encodeURIComponent(token)), {
+                    content,
+                    attachment: selectedAttachment,
+                });
+                if (!resp.ok || !data.ok) {
+                    setBanner(data.error || 'Could not send message.');
+                    return;
+                }
+                messageInput.value = '';
+                setSelectedAttachment(null);
+                await loadState();
+            });
+
+            messageInput.addEventListener('keydown', (event) => {
+                if (event.key === 'Enter' && !event.shiftKey) {
+                    event.preventDefault();
+                    sendBtn.click();
+                }
+            });
+
+            terminateBtn.addEventListener('click', async () => {
+                await postJson(`{{ url_for('linkup_secure.api_chat_terminate', token='TOKEN') }}`.replace('TOKEN', encodeURIComponent(token)));
+                window.location.href = backUrl;
+            });
+
+            acceptBtn.addEventListener('click', async () => {
+                const { data } = await postJson(`{{ url_for('linkup_secure.api_chat_decision', token='TOKEN') }}`.replace('TOKEN', encodeURIComponent(token)), { decision: 'accept' });
+                if (data.ok) {
+                    requestPopup.hidden = true;
+                    await loadState();
+                }
+            });
+
+            rejectBtn.addEventListener('click', async () => {
+                const { data } = await postJson(`{{ url_for('linkup_secure.api_chat_decision', token='TOKEN') }}`.replace('TOKEN', encodeURIComponent(token)), { decision: 'reject' });
+                if (data.ok) {
+                    requestPopup.hidden = true;
+                    await loadState();
+                }
+            });
+
+            fileBtn.addEventListener('click', () => {
+                if (!fileBtn.disabled) {
+                    fileInput.click();
+                }
+            });
+
+            fileInput.addEventListener('change', async () => {
+                const [file] = Array.from(fileInput.files || []);
+                if (!file) {
+                    setSelectedAttachment(null);
+                    return;
+                }
+                if (file.size > (2 * 1024 * 1024)) {
+                    setBanner('Attachment must be 2 MB or smaller.');
+                    setSelectedAttachment(null);
+                    return;
+                }
+                try {
+                    const attachment = await readFileAsAttachment(file);
+                    setSelectedAttachment(attachment);
+                } catch (_error) {
+                    setBanner('Could not read attachment.');
+                    setSelectedAttachment(null);
+                }
+            });
+
+            fileRemove.addEventListener('click', () => {
+                setSelectedAttachment(null);
+            });
+
+            loadState();
+            pollHandle = window.setInterval(loadState, 1600);
+        })();
+    </script>
+</body>
+</html>
